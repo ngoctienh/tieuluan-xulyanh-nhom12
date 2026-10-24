@@ -1,0 +1,38 @@
+# File tạm của Microsoft Word & Hệ điều hành
+~$*
+*.tmp
+.DS_Store
+Thumbs.db
+
+# Môi trường ảo & Cache Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+.ipynb_checkpoints/
+.idea/
+.vscode/
+
+# Dữ liệu video thô & tập ảnh huấn luyện nặng (lưu trên Google Drive nhóm)
+data/raw_videos/*
+!data/raw_videos/.gitkeep
+
+data/dataset/train/*
+!data/dataset/train/.gitkeep
+
+data/dataset/gallery/*
+!data/dataset/gallery/.gitkeep
+
+data/dataset/test/*
+!data/dataset/test/.gitkeep
+
+# Trọng số mô hình học sâu (.pt, .pth, .onnx)
+weights/*
+!weights/.gitkeep
+
+# Kết quả xuất video demo & log chạy thử nghiệm
+outputs/*
+!outputs/.gitkeep
