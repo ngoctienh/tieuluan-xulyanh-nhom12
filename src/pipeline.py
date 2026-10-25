@@ -86,6 +86,7 @@ def draw_tracks_on_frame(
     fps: float = 0.0,
     draw_trajectory: bool = True,
     tracker_mode: str = "deepsort",
+    show_hud: bool = True,
 ) -> np.ndarray:
     """Vẽ khung Bounding Box, nhãn tên tiếng Việt, đường quỹ đạo và thông số FPS lên khung hình."""
     canvas = frame_bgr.copy()
@@ -145,12 +146,13 @@ def draw_tracks_on_frame(
         if crop_bh > 0 and crop_bw > 0:
             canvas[by1:by2, bx1:bx2] = badge[:crop_bh, :crop_bw]
 
-    # 4. Thanh HUD trạng thái góc trên bên trái
-    hud_text = f"FPS: {fps:4.1f} | Mode: {tracker_mode.upper()} | Active: {len(active_tracks)}"
-    hud_badge = badge_renderer.get_badge_bgr(hud_text, (45, 35, 25))
-    hh, hw = hud_badge.shape[:2]
-    if hh < h_frame - 12 and hw < w_frame - 12:
-        canvas[10 : 10 + hh, 10 : 10 + hw] = hud_badge
+    # 4. Thanh HUD trạng thái góc trên bên trái (dùng cho chế độ CLI / xuất video độc lập)
+    if show_hud:
+        hud_text = f"FPS: {fps:4.1f} | Mode: {tracker_mode.upper()} | Active: {len(active_tracks)}"
+        hud_badge = badge_renderer.get_badge_bgr(hud_text, (45, 35, 25))
+        hh, hw = hud_badge.shape[:2]
+        if hh < h_frame - 12 and hw < w_frame - 12:
+            canvas[10 : 10 + hh, 10 : 10 + hw] = hud_badge
 
     return canvas
 
@@ -177,6 +179,7 @@ class TrackingPipeline:
         self.theta = theta
         self.reid_interval = max(1, reid_interval)
         self.draw_trajectory = True
+        self.show_hud = True
 
         self.frame_idx = 0
         self._fps_ema = 0.0
@@ -298,6 +301,7 @@ class TrackingPipeline:
             fps=self._fps_ema,
             draw_trajectory=self.draw_trajectory,
             tracker_mode=self.tracker.mode,
+            show_hud=self.show_hud,
         )
         return vis_frame, active_tracks, self._fps_ema
 
