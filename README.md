@@ -1,88 +1,82 @@
-# Nhận Diện Và Truy Vết Đối Tượng Thông Qua Đặc Điểm Hình Dáng (Nhóm 12)
+# Hệ Thống Nhận Diện Và Truy Vết 5 Thành Viên Qua Đặc Điểm Hình Dáng (Nhóm 12)
 
 - **Học phần:** Xử lý ảnh và thị giác máy tính (`010100086902`)
 - **Giảng viên hướng dẫn:** ThS. Hồ Văn Quí
-- **Phạm vi nhận diện:** 5 thành viên Nhóm 12 + phát hiện đối tượng lạ (`Unknown`)
-- **Kiến trúc mô hình:** `YOLOv8/v11` (Object Detection) + `ResNet-50 / MobileNetV3` (Person Re-ID) + `DeepSORT` (Multi-Object Tracking)
+- **Kiến trúc mô hình:** `YOLOv8n` (Object Detection) + `MobileNetV3-Large / ResNet-50` (3-Stripe Part-based Re-ID + BNNeck) + `DeepSORT` (8D Kalman Filter + Hungarian Matching + Temporal Majority Voting)
 
 ---
 
-## 1. Thành viên Nhóm 12
+## 1. Thành viên Nhóm 12 & Mã định danh chuẩn
 
-| STT | Họ và tên | MSSV | Mã định danh chuẩn (`member_id`) |
-| :---: | :--- | :---: | :---: |
-| 1 | Huỳnh Nguyên Khánh | 2431540025 | `Khanh` |
-| 2 | Vũ Hoàng Anh Đức | 2431540037 | `Duc` |
-| 3 | Đinh Hoàng Hữu Phát | 2431540034 | `Phat` |
-| 4 | Hồ Ngọc Tiến | 2431540053 | `Tien` |
-| 5 | Đinh Lê Lâm Nghi | 2431540267 | `Nghi` |
-
-*(Đối tượng ngoài nhóm không vượt ngưỡng tương đồng `theta` sẽ được gán nhãn `Unknown`).*
+| STT | Họ và tên | MSSV | Mã thư mục (`member_id`) | Màu khung nhận diện |
+| :---: | :--- | :---: | :---: | :--- |
+| 1 | Huỳnh Nguyên Khánh | 2431540025 | `Khanh` | Xanh dương (`#1E8CFF`) |
+| 2 | Vũ Hoàng Anh Đức | 2431540037 | `Duc` | Xanh lá (`#3CC33C`) |
+| 3 | Đinh Hoàng Hữu Phát | 2431540034 | `Phat` | Cam (`#FF9B00`) |
+| 4 | Hồ Ngọc Tiến | 2431540053 | `Tien` | Tím hồng (`#BE3CD2`) |
+| 5 | Đinh Lê Lâm Nghi | 2431540267 | `Nghi` | Xanh ngọc (`#14C8C3`) |
+| — | *Đối tượng ngoài nhóm* | — | `Unknown` | **Đỏ cảnh báo (`#EB2D2D`)** |
 
 ---
 
-## 2. Cấu trúc thư mục chuẩn của dự án
+## 2. Chạy ngay ứng dụng (Chưa cần đủ video 5 thành viên vẫn chạy được ngay!)
 
-```text
-tieuluanxulyanh/
-├── data/
-│   ├── raw_videos/               # [TV1] Video quay thô 5 thành viên & người lạ (.mp4 - lưu Drive)
-│   ├── dataset/
-│   │   ├── train/                # [TV1 -> TV2] Ảnh cơ thể 256x128 dùng huấn luyện Re-ID
-│   │   ├── gallery/              # [TV1 -> TV2] 15-20 ảnh mẫu chuẩn mỗi thành viên
-│   │   └── test/                 # [TV1 -> TV5] Tập kiểm thử & nhãn chuẩn Ground-Truth
-│   └── gallery_features/         # [TV2 -> TV3, TV4] Chứa file vector mẫu gallery_features.npz
-├── weights/                      # Trọng số mô hình (.pt của YOLO, .pth của Re-ID - lưu Drive)
-├── src/
-│   ├── __init__.py
-│   ├── config.py                 # Hằng số dùng chung (tên, màu sắc BGR, kích thước 256x128, ngưỡng theta)
-│   ├── detector.py               # [Nhiệm vụ 1] Phát hiện người bằng YOLOv8/v11
-│   ├── reid_identifier.py        # [Nhiệm vụ 2] Trích xuất đặc trưng ResNet/MobileNet & định danh Cosine
-│   ├── tracker.py                # [Nhiệm vụ 3] Truy vết DeepSORT & làm mượt tên Temporal Voting
-│   └── app_ui.py                 # [Nhiệm vụ 4] Giao diện ứng dụng PyQt6 / Streamlit
-├── scripts/
-│   ├── prepare_dataset.py        # [Nhiệm vụ 1] Cắt ảnh cơ thể 256x128 từ video thô
-│   ├── train_reid.py             # [Nhiệm vụ 2] Huấn luyện mạng Re-ID & trích xuất Gallery
-│   └── evaluate_metrics.py       # [Nhiệm vụ 5] Tính mAP, Rank-1, MOTA, IDF1, FPS & xuất biểu đồ
-├── outputs/                      # Video kết quả demo & nhật ký điểm danh attendance_log.csv
-├── docs/
-│   └── figures/                  # [Nhiệm vụ 5] Chứa ảnh biểu đồ đánh giá chèn vào Báo cáo Tiểu luận
-├── main.py                       # [Nhiệm vụ 4] File khởi chạy chính tích hợp toàn hệ thống
-├── requirements.txt              # Danh sách thư viện cài đặt
-├── .gitignore                    # Cấu hình bỏ qua video/dataset/weights nặng khi đẩy GitHub
-└── ĐKĐT_LVN_XLATGMT_Nhom12.docx  # Bản đăng ký đề tài chính thức
+### Mở Giao diện Desktop PyQt6 trực quan:
+```powershell
+python main.py
+```
+Trên giao diện, bạn có thể:
+- Nhấn **🎥 Mở Webcam Trực Tiếp** hoặc **📂 Chọn File Video (.mp4)**.
+- Chuyển đổi trực tiếp giữa `MobileNetV3-Large` và `ResNet-50`, hoặc bật đối chứng `DeepSORT` vs `SORT`.
+- Kéo thanh trượt chỉnh ngưỡng tương đồng Cosine `θ` thời gian thực.
+
+### Chạy bằng dòng lệnh (CLI) và xuất video demo:
+```powershell
+python main.py --cli --source duong_dan_video.mp4 --save-video
 ```
 
 ---
 
-## 3. Phân công 5 nhiệm vụ & Quy ước Đầu vào – Đầu ra
+## 3. Quy trình bổ sung hình ảnh / video 5 thành viên "từ từ" theo 3 mức độ
 
-| Nhiệm vụ | Nhánh Git (`branch`) | File phụ trách | Đầu vào nhận vào | Đầu ra bàn giao |
-| :--- | :--- | :--- | :--- | :--- |
-| **Nhiệm vụ 1**<br>*(Data & Detection)* | `feat/yolo-detector` | `src/detector.py`<br>`scripts/prepare_dataset.py` | Frame `BGR (H, W, 3)` hoặc video thô | • Thư mục ảnh `256x128` (`train/gallery/test`)<br>• List `[{"bbox": (x1,y1,x2,y2), "conf": float, "crop": img_256x128}]` |
-| **Nhiệm vụ 2**<br>*(Re-ID & Gallery)* | `feat/reid-model` | `src/reid_identifier.py`<br>`scripts/train_reid.py` | Ảnh `crop (256, 128, 3)` + ngưỡng `theta` | • File `weights/reid_model.pth` & `gallery_features.npz`<br>• List `[{"embedding": vec_512d, "raw_name": str, "similarity": float}]` |
-| **Nhiệm vụ 3**<br>*(DeepSORT Tracking)* | `feat/deepsort-tracker` | `src/tracker.py` | `bbox + conf` (TV1) + `embedding + raw_name` (TV2) | • List `[{"track_id": int, "stable_name": str, "similarity": float, "bbox": tuple, "trajectory": list}]` |
-| **Nhiệm vụ 4**<br>*(UI & Integration)* | `feat/app-ui` | `src/app_ui.py`<br>`main.py` | 3 mô-đun của TV1, TV2, TV3 + nguồn Camera/Video | • Phần mềm chạy trực tiếp (BBox màu riêng + Tên + Quỹ đạo + Điểm danh + Quick Enrollment)<br>• `outputs/demo_result.mp4` & `attendance_log.csv` |
-| **Nhiệm vụ 5**<br>*(Evaluation & Docs)* | `feat/evaluation-docs` | `scripts/evaluate_metrics.py`<br>`docs/figures/` | Kết quả dự đoán + nhãn chuẩn Ground-Truth + lý thuyết TV1–TV4 | • Biểu đồ `mAP`, `Rank-1`, `Confusion Matrix 6x6`, `MOTA/IDF1`, `FPS`<br>• Quyển Báo cáo Tiểu luận & Slide thuyết trình |
+Hệ thống được thiết kế linh hoạt để **có dữ liệu bạn nào là thêm vào nhận diện được ngay bạn đó**, không bắt buộc phải chờ đủ cả 5 người mới chạy được:
+
+### Mức 1 – Đăng ký tức thì trong 5 giây ngay trên Giao diện (Không cần train):
+1. Chạy `python main.py`.
+2. Ở mục **4. Đăng Ký Mẫu Ngoại Hình**, chọn tên thành viên trong danh sách:
+   - Nhấn **📸 Chụp 12 Mẫu Từ Camera** nếu bạn đó đang đứng trước webcam, **HOẶC**
+   - Nhấn **🖼 Nạp Ảnh Mẫu Từ Máy** và chọn 5–15 bức ảnh toàn thân của bạn đó gửi qua Zalo.
+3. Hệ thống tự động dùng YOLOv8 tách vùng cơ thể, trích xuất vector 512 chiều lưu vào `data/gallery_features/gallery_features.npz` và nhận diện đúng tên ngay lập tức!
+
+### Mức 2 – Bỏ ảnh mẫu vào thư mục Gallery:
+- Copy ảnh của từng thành viên vào `data/dataset/gallery/<Khanh|Duc|Phat|Tien|Nghi>/` rồi chạy:
+  ```powershell
+  python scripts/train_reid.py --build-gallery-only
+  ```
+
+### Mức 3 – Khi đã quay video của các thành viên để Huấn luyện Fine-tune đạt điểm tối đa:
+1. Đặt video quay từng bạn vào `data/raw_videos/Khanh/`, `data/raw_videos/Tien/`, ... (và video người lạ nếu có vào `data/raw_videos/Unknown/`).
+2. Tự động cắt ảnh cơ thể `256 × 128` và chia tập `train / gallery / test`:
+   ```powershell
+   python scripts/prepare_dataset.py --frame-step 6
+   ```
+3. Huấn luyện mạng Re-ID (`Cross-Entropy + Batch-Hard Triplet Loss` + `Random Erasing`) và tự động cập nhật `weights/reid_best.pth` + `gallery_features.npz`:
+   ```powershell
+   python scripts/train_reid.py --backbone mobilenet_v3_large --epochs 20
+   ```
+4. Xuất trọn bộ số liệu & 4 biểu đồ thực nghiệm 300 DPI phục vụ Báo cáo Tiểu luận vào `docs/figures/`:
+   ```powershell
+   python scripts/evaluate_metrics.py
+   ```
 
 ---
 
-## 4. Quy trình làm việc nhóm với Git / GitHub
+## 4. Cấu trúc mã nguồn hoàn chỉnh
 
-1. **Cài đặt môi trường lần đầu:**
-   ```bash
-   python -m venv .venv
-   .venv\Scripts\activate
-   pip install -r requirements.txt
-   ```
-2. **Tạo nhánh riêng theo nhiệm vụ trước khi code (không code thẳng vào `main`):**
-   ```bash
-   git checkout -b feat/<ten-nhanh-cua-ban>
-   ```
-3. **Đẩy nhánh lên GitHub và tạo Pull Request khi hoàn thành mô-đun:**
-   ```bash
-   git add .
-   git commit -m "Hoan thanh mo-dun ..."
-   git push -u origin feat/<ten-nhanh-cua-ban>
-   ```
-   *(Lưu ý: Video `.mp4` gốc, thư mục ảnh `dataset/` và trọng số `.pt/.pth` lưu trên Google Drive chung của nhóm, không đẩy lên GitHub).*
+- `src/config.py`: Cấu hình trung tâm (danh sách 5 thành viên, màu sắc, đường dẫn, siêu tham số).
+- `src/detector.py`: Mô-đun phát hiện người `YOLOv8` và chuẩn hóa vùng ảnh `256 × 128`.
+- `src/reid_identifier.py`: Mạng `ReIDBackboneNet` (`MobileNetV3-Large` / `ResNet-50` + 3-Stripe Pooling + BNNeck), quản lý Gallery và định danh `Cosine Similarity`.
+- `src/tracker.py`: Thuật toán `DeepSORT` (8D Kalman Filter + Matching Cascade + Hungarian + `Temporal Majority Voting`) kèm chế độ `SORT` để chạy đối chứng.
+- `src/pipeline.py`: Bộ điều phối kết nối toàn tuyến, tối ưu tốc độ FPS trên CPU, kết xuất nhãn tiếng Việt và ghi nhật ký `outputs/attendance_log.csv`.
+- `src/app_ui.py`: Giao diện người dùng `PyQt6` đa luồng (`QThread`).
+- `scripts/prepare_dataset.py`, `scripts/train_reid.py`, `scripts/evaluate_metrics.py`: Bộ công cụ chuẩn bị dữ liệu, huấn luyện và xuất biểu đồ báo cáo.
