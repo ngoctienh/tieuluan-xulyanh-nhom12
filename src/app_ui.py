@@ -13,8 +13,8 @@ from pathlib import Path
 import time
 import cv2
 import numpy as np
-from PyQt6.QtCore import QRect, Qt, QThread, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QImage, QPainter, QPen
+from PyQt6.QtCore import QEasingCurve, QRect, Qt, QThread, QTimer, QVariantAnimation, pyqtSignal
+from PyQt6.QtGui import QColor, QFont, QImage, QMouseEvent, QPainter, QPen
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -31,8 +31,11 @@ from PyQt6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QScrollBar,
     QSizePolicy,
     QSlider,
+    QStyle,
+    QStyleOptionSlider,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -162,17 +165,24 @@ QHeaderView::section {
 }
 QScrollBar:vertical {
     background: #181A1F;
-    width: 10px;
+    width: 12px;
     margin: 0px;
+    border-left: 1px solid #2A2F38;
 }
 QScrollBar::handle:vertical {
-    background: #3E4451;
-    min-height: 24px;
-    border-radius: 4px;
+    background: #454C59;
+    min-height: 28px;
+    border-radius: 5px;
     margin: 2px;
 }
 QScrollBar::handle:vertical:hover {
-    background: #525965;
+    background: #5B6475;
+}
+QScrollBar::handle:vertical:pressed {
+    background: #6E798D;
+}
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
+    background: transparent;
 }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
     height: 0px;
@@ -190,6 +200,121 @@ QProgressBar::chunk {
     border-radius: 3px;
 }
 """
+
+
+class SmoothScrollBar(QScrollBar):
+    """Thanh cuộn dọc mượt mà theo từng pixel (hỗ trợ kéo trực tiếp, lăn chuột & nhấn giữ trôi từ từ)."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(Qt.Orientation.Vertical, parent)
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(220)
+        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._anim.valueChanged.connect(self._on_anim_val)
+        self._target = 0
+
+        # Nhấn giữ vùng rãnh cuộn sẽ trôi mượt liên tục 60 FPS thay vì giật cục
+        self._hold_dir = 0
+        self._hold_timer = QTimer(self)
+        self._hold_timer.setInterval(16)
+        self._hold_timer.timeout.connect(self._on_hold_step)
+
+    def _on_anim_val(self, val: int | float) -> None:
+        super().setValue(int(round(val)))
+
+    def _on_hold_step(self) -> None:
+        if self._hold_dir == 0:
+            self._hold_timer.stop()
+            return
+        nxt = max(self.minimum(), min(self.maximum(), self.value() + self._hold_dir * 2))
+        super().setValue(nxt)
+        self._target = nxt
+        if nxt in (self.minimum(), self.maximum()):
+            self._hold_timer.stop()
+
+    def smooth_scroll_by(self, delta_px: int) -> None:
+        base = self._target if self._anim.state() == QVariantAnimation.State.Running else self.value()
+        target = max(self.minimum(), min(self.maximum(), base + delta_px))
+        self._target = target
+        self._anim.stop()
+        self._anim.setStartValue(self.value())
+        self._anim.setEndValue(target)
+        self._anim.start()
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            opt = QStyleOptionSlider()
+            self.initStyleOption(opt)
+            hit = self.style().hitTestComplexControl(
+                QStyle.ComplexControl.CC_ScrollBar, opt, event.position().toPoint(), self
+            )
+            if hit == QStyle.SubControl.SC_ScrollBarSlider:
+                self._anim.stop()
+                self._hold_timer.stop()
+                super().mousePressEvent(event)
+                self._target = self.value()
+                return
+            if hit in (QStyle.SubControl.SC_ScrollBarAddPage, QStyle.SubControl.SC_ScrollBarAddLine):
+                self._anim.stop()
+                self._hold_dir = 1
+                self.smooth_scroll_by(18)
+                QTimer.singleShot(180, lambda: self._hold_timer.start() if self._hold_dir == 1 else None)
+                event.accept()
+                return
+            if hit in (QStyle.SubControl.SC_ScrollBarSubPage, QStyle.SubControl.SC_ScrollBarSubLine):
+                self._anim.stop()
+                self._hold_dir = -1
+                self.smooth_scroll_by(-18)
+                QTimer.singleShot(180, lambda: self._hold_timer.start() if self._hold_dir == -1 else None)
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        super().mouseMoveEvent(event)
+        self._target = self.value()
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        self._hold_dir = 0
+        self._hold_timer.stop()
+        super().mouseReleaseEvent(event)
+        self._target = self.value()
+
+    def wheelEvent(self, event) -> None:  # noqa: N802
+        px_y = event.pixelDelta().y()
+        if px_y != 0:
+            self._anim.stop()
+            nxt = max(self.minimum(), min(self.maximum(), self.value() - px_y))
+            super().setValue(nxt)
+            self._target = nxt
+            event.accept()
+            return
+        ang_y = event.angleDelta().y()
+        if ang_y != 0:
+            step = -int(round((ang_y / 120.0) * 24))
+            self.smooth_scroll_by(step)
+            event.accept()
+            return
+        super().wheelEvent(event)
+
+
+class SmoothTableWidget(QTableWidget):
+    """Bảng dữ liệu cuộn mượt từng pixel, không bị giật hay nhảy trang đột ngột."""
+
+    def __init__(self, rows: int, cols: int) -> None:
+        super().__init__(rows, cols)
+        self.smooth_vbar = SmoothScrollBar(self)
+        self.setVerticalScrollBar(self.smooth_vbar)
+        self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+
+    def updateGeometries(self) -> None:  # noqa: N802
+        super().updateGeometries()
+        vbar = self.verticalScrollBar()
+        vbar.setSingleStep(4)
+        vbar.setPageStep(24)
+
+    def wheelEvent(self, event) -> None:  # noqa: N802
+        self.smooth_vbar.wheelEvent(event)
 
 
 class VideoCanvasWidget(QWidget):
@@ -398,6 +523,7 @@ class MainMonitorWindow(QMainWindow):
         self.setStyleSheet(CLEAN_DARK_STYLE)
 
         self._build_ui()
+        self._init_attendance_rows()
         self._connect_signals()
         self._refresh_attendance_table()
 
@@ -513,22 +639,28 @@ class MainMonitorWindow(QMainWindow):
         att_layout = QVBoxLayout(grp_att)
         att_layout.setContentsMargins(8, 8, 8, 8)
 
-        self.tbl_members = QTableWidget(len(MEMBER_IDS), 5)
+        self.tbl_members = SmoothTableWidget(len(MEMBER_IDS), 5)
         self.tbl_members.setHorizontalHeaderLabels(["Họ và tên", "Trạng thái", "ID", "Cosine", "Mẫu"])
         self.tbl_members.setWordWrap(False)
+        self.tbl_members.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.tbl_members.verticalHeader().setVisible(False)
-        self.tbl_members.verticalHeader().setDefaultSectionSize(29)
+        self.tbl_members.verticalHeader().setDefaultSectionSize(30)
         self.tbl_members.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tbl_members.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
-        self.tbl_members.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.tbl_members.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
-        # Khóa chiều cao gọn (~3.5 dòng) để luôn có thanh cuộn gọn gàng dù danh sách 5 hay 50 người
-        self.tbl_members.setFixedHeight(132)
+        # Khóa chiều cao gọn (~3 dòng) để thanh cuộn có hành trình trượt mượt mà, mở rộng bao nhiêu người cũng được
+        self.tbl_members.setFixedHeight(120)
 
         header = self.tbl_members.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for col in range(1, 5):
-            header.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        header.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
+        self.tbl_members.setColumnWidth(1, 68)
+        self.tbl_members.setColumnWidth(2, 42)
+        self.tbl_members.setColumnWidth(3, 52)
+        self.tbl_members.setColumnWidth(4, 42)
         att_layout.addWidget(self.tbl_members)
         right_panel.addWidget(grp_att)
 
@@ -762,49 +894,57 @@ class MainMonitorWindow(QMainWindow):
 
         self._refresh_attendance_table(status_dict)
 
+    def _init_attendance_rows(self) -> None:
+        """Khởi tạo sẵn các ô trong bảng 1 lần duy nhất để cập nhật tại chỗ không làm giật thanh cuộn."""
+        self.tbl_members.setRowCount(len(MEMBER_IDS))
+        for row_idx, m_id in enumerate(MEMBER_IDS):
+            info = MEMBERS_INFO[m_id]
+            item_name = QTableWidgetItem(info["full_name"])
+            item_name.setForeground(QColor("#E5E7EB"))
+            self.tbl_members.setItem(row_idx, 0, item_name)
+
+            for col in range(1, 5):
+                it = QTableWidgetItem("-")
+                it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                self.tbl_members.setItem(row_idx, col, it)
+
     def _refresh_attendance_table(self, status_dict: dict | None = None) -> None:
         if status_dict is None:
             status_dict = self.pipeline.attendance_status
         gallery_counts = self.pipeline.identifier.get_gallery_summary()
 
-        # Chỉ làm mới danh sách dòng nếu số lượng thành viên thay đổi (hỗ trợ mở rộng sau này)
         if self.tbl_members.rowCount() != len(MEMBER_IDS):
-            self.tbl_members.setRowCount(len(MEMBER_IDS))
+            self._init_attendance_rows()
 
         for row_idx, m_id in enumerate(MEMBER_IDS):
-            info = MEMBERS_INFO[m_id]
             st = status_dict.get(m_id, {"present": False, "similarity": 0.0, "track_id": None})
             is_present = st["present"]
 
-            item_name = QTableWidgetItem(info["full_name"])
-            item_name.setForeground(QColor("#E5E7EB"))
-
             status_text = "Có mặt" if is_present else "Vắng"
-            item_status = QTableWidgetItem(status_text)
-            item_status.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            if is_present:
-                item_status.setBackground(QColor("#1E3329"))
-                item_status.setForeground(QColor("#86EFAC"))
-            else:
-                item_status.setForeground(QColor("#6B7280"))
+            item_status = self.tbl_members.item(row_idx, 1)
+            if item_status is not None and item_status.text() != status_text:
+                item_status.setText(status_text)
+                if is_present:
+                    item_status.setBackground(QColor("#1E3329"))
+                    item_status.setForeground(QColor("#86EFAC"))
+                else:
+                    item_status.setBackground(QColor("#181A1F"))
+                    item_status.setForeground(QColor("#6B7280"))
 
             trk_str = f"#{st['track_id']:02d}" if st["track_id"] is not None else "-"
-            item_trk = QTableWidgetItem(trk_str)
-            item_trk.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            item_trk = self.tbl_members.item(row_idx, 2)
+            if item_trk is not None and item_trk.text() != trk_str:
+                item_trk.setText(trk_str)
 
             sim_str = f"{st['similarity']:.2f}" if st["similarity"] > 0 else "-"
-            item_sim = QTableWidgetItem(sim_str)
-            item_sim.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            item_sim = self.tbl_members.item(row_idx, 3)
+            if item_sim is not None and item_sim.text() != sim_str:
+                item_sim.setText(sim_str)
 
             cnt_str = str(gallery_counts.get(m_id, 0))
-            item_cnt = QTableWidgetItem(cnt_str)
-            item_cnt.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-
-            self.tbl_members.setItem(row_idx, 0, item_name)
-            self.tbl_members.setItem(row_idx, 1, item_status)
-            self.tbl_members.setItem(row_idx, 2, item_trk)
-            self.tbl_members.setItem(row_idx, 3, item_sim)
-            self.tbl_members.setItem(row_idx, 4, item_cnt)
+            item_cnt = self.tbl_members.item(row_idx, 4)
+            if item_cnt is not None and item_cnt.text() != cnt_str:
+                item_cnt.setText(cnt_str)
 
     def _on_stream_error(self, msg: str) -> None:
         QMessageBox.critical(self, "Lỗi luồng Video", msg)
