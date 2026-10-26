@@ -32,6 +32,7 @@ from src.config import (
     MEMBER_IDS,
     UNKNOWN_ID,
     ensure_directories,
+    register_custom_target,
 )
 
 # Hằng số chuẩn hóa kênh màu chuẩn ImageNet
@@ -280,10 +281,16 @@ class ReIDIdentifier:
             target.unlink()
 
     def rebuild_gallery_from_folder(self, gallery_folder: str | Path = GALLERY_IMG_DIR) -> dict[str, int]:
-        """Quét toàn bộ ảnh mẫu trong data/dataset/gallery/<MemberID>/ để tạo Gallery tự động."""
+        """Quét toàn bộ ảnh mẫu trong data/dataset/gallery/<TargetID>/ (tự nhận thêm thư mục đối tượng mới nếu có)."""
         folder = Path(gallery_folder)
         if not folder.exists():
             return {}
+
+        for sub in sorted(folder.iterdir()):
+            if sub.is_dir() and sub.name != UNKNOWN_ID and sub.name not in MEMBER_IDS:
+                has_imgs = any(p.suffix.lower() in {".jpg", ".jpeg", ".png", ".bmp"} for p in sub.iterdir())
+                if has_imgs:
+                    register_custom_target(full_name=sub.name, explicit_id=sub.name)
 
         updated = False
         for member_id in MEMBER_IDS:
@@ -371,15 +378,18 @@ class ReIDIdentifier:
         embeddings: np.ndarray,
         theta: float = DEFAULT_REID_THETA,
         top_k: int = 3,
+        target_id: str | None = None,
     ) -> list[tuple[str, float, dict[str, float]]]:
         """
-        So khớp ma trận vector ngoại hình (N, 512) với Gallery của 5 thành viên bằng Cosine Similarity.
-
-        Returns:
-            Danh sách (raw_name, best_similarity, per_member_scores).
+        So khớp ma trận vector ngoại hình (N, 512) với Gallery bằng Cosine Similarity.
+        - Nếu target_id = None: nhận diện tất cả đối tượng đã lưu mẫu trong Gallery.
+        - Nếu target_id được chỉ định: chỉ tìm kiếm duy nhất đối tượng đó trong đám đông (còn lại gán Unknown).
         """
         results: list[tuple[str, float, dict[str, float]]] = []
-        active_members = [m for m in MEMBER_IDS if m in self.gallery and len(self.gallery[m]) > 0]
+        if target_id is not None:
+            active_members = [target_id] if (target_id in self.gallery and len(self.gallery[target_id]) > 0) else []
+        else:
+            active_members = [m for m in MEMBER_IDS if m in self.gallery and len(self.gallery[m]) > 0]
 
         if len(embeddings) == 0:
             return results
@@ -409,23 +419,13 @@ class ReIDIdentifier:
         self,
         crops_bgr: list[np.ndarray],
         theta: float = DEFAULT_REID_THETA,
+        target_id: str | None = None,
     ) -> list[dict]:
         """
         Nhận diện danh sách ảnh cơ thể người (256, 128, 3).
-
-        Returns:
-            [
-                {
-                    "embedding": np.ndarray (512,),
-                    "raw_name": "Khanh" | "Duc" | "Phat" | "Tien" | "Nghi" | "Unknown",
-                    "similarity": float,
-                    "member_scores": dict[str, float]
-                },
-                ...
-            ]
         """
         embeddings = self.extract_embeddings(crops_bgr)
-        matches = self.match_embeddings(embeddings, theta=theta)
+        matches = self.match_embeddings(embeddings, theta=theta, target_id=target_id)
 
         outputs: list[dict] = []
         for emb, (raw_name, sim, scores) in zip(embeddings, matches):

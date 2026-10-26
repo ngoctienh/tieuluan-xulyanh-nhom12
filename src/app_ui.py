@@ -1,9 +1,11 @@
 """
 [NHIỆM VỤ 4] Giao diện ứng dụng Desktop PyQt6 (src/app_ui.py).
-- Phong cách tối giản, trung tính, chuẩn phần mềm kỹ thuật (không icon màu mè).
-- Khung vẽ Video giữ đúng tỷ lệ khung hình, không tràn bố cục trên mọi độ phân giải.
-- Bảng điểm danh thu gọn có thanh cuộn dọc (mở rộng linh hoạt khi số lượng thành viên tăng).
-- Xử lý luồng video độc lập bằng QThread, tích hợp đăng ký mẫu ngoại hình (Gallery).
+Hệ thống nhận diện, tìm kiếm và truy vết đối tượng thông qua đặc điểm hình dáng (YOLOv8 + Re-ID + DeepSORT).
+- Chế độ 1: Nhận diện tất cả đối tượng có mẫu trong cơ sở dữ liệu (người lạ hiển thị khung đỏ Unknown).
+- Chế độ 2: Chỉ tìm kiếm 1 đối tượng mục tiêu trong đám đông (mục tiêu mang ID:01, đám đông gán ID:02+ đỏ).
+- Đăng ký đối tượng mới trực tiếp (Chụp 12 ảnh hoặc nạp ảnh từ máy tính).
+- Bảng theo dõi đối tượng có thanh cuộn mượt (SmoothScrollBar) mở rộng linh hoạt.
+- Xử lý luồng video độc lập bằng QThread, đảm bảo độ mượt mà tối đa.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QMainWindow,
     QMessageBox,
     QProgressBar,
@@ -43,10 +46,13 @@ from PyQt6.QtWidgets import (
 )
 
 from src.config import (
+    CORE_MEMBER_IDS,
     MEMBER_IDS,
     MEMBERS_INFO,
     OUTPUTS_DIR,
     ensure_directories,
+    register_custom_target,
+    remove_custom_target,
 )
 from src.pipeline import AttendanceCSVLogger, TrackingPipeline
 
@@ -130,6 +136,16 @@ QComboBox QAbstractItemView {
     color: #E5E7EB;
     selection-background-color: #2B5B84;
     border: 1px solid #3E4451;
+}
+QLineEdit {
+    background-color: #181A1F;
+    border: 1px solid #3E4451;
+    border-radius: 4px;
+    padding: 5px 8px;
+    color: #E5E7EB;
+}
+QLineEdit:focus {
+    border: 1px solid #3B6EA5;
 }
 QSlider::groove:horizontal {
     border: 1px solid #323842;
@@ -510,7 +526,7 @@ class VideoStreamWorker(QThread):
 
 
 class MainMonitorWindow(QMainWindow):
-    """Cửa sổ chính của phần mềm Nhận diện & Truy vết thành viên Nhóm 12."""
+    """Cửa sổ chính của phần mềm Nhận diện, Tìm kiếm & Truy vết đối tượng Nhóm 12."""
 
     def __init__(self, pipeline: TrackingPipeline) -> None:
         super().__init__()
@@ -518,11 +534,12 @@ class MainMonitorWindow(QMainWindow):
         self.pipeline.show_hud = False
         self.worker = VideoStreamWorker(self.pipeline)
 
-        self.setWindowTitle("Nhóm 12 - Nhận diện và Truy vết Đối tượng (YOLOv8 + Re-ID + DeepSORT)")
+        self.setWindowTitle("Nhóm 12 - Nhận diện, Tìm kiếm và Truy vết Đối tượng (YOLOv8 + Re-ID + DeepSORT)")
         self.resize(1240, 720)
         self.setStyleSheet(CLEAN_DARK_STYLE)
 
         self._build_ui()
+        self._populate_target_comboboxes()
         self._init_attendance_rows()
         self._connect_signals()
         self._refresh_attendance_table()
@@ -634,13 +651,20 @@ class MainMonitorWindow(QMainWindow):
         cfg_layout.addWidget(self.sld_conf, 3, 1)
         right_panel.addWidget(grp_cfg)
 
-        # 3. Bảng điểm danh thu gọn có thanh cuộn dọc cố định (hỗ trợ mở rộng nhiều người)
-        grp_att = QGroupBox("3. Danh sách Điểm danh")
+        # 3. Bảng theo dõi đối tượng có thanh cuộn mượt và chuyển đổi chế độ tìm kiếm
+        grp_att = QGroupBox("3. Chế độ Tìm kiếm && Giám sát Đối tượng")
         att_layout = QVBoxLayout(grp_att)
         att_layout.setContentsMargins(8, 8, 8, 8)
+        att_layout.setSpacing(6)
+
+        mode_box = QHBoxLayout()
+        mode_box.addWidget(QLabel("Chế độ:"))
+        self.cmb_target_mode = QComboBox()
+        mode_box.addWidget(self.cmb_target_mode, stretch=1)
+        att_layout.addLayout(mode_box)
 
         self.tbl_members = SmoothTableWidget(len(MEMBER_IDS), 5)
-        self.tbl_members.setHorizontalHeaderLabels(["Họ và tên", "Trạng thái", "ID", "Cosine", "Mẫu"])
+        self.tbl_members.setHorizontalHeaderLabels(["Đối tượng", "Trạng thái", "ID", "Cosine", "Mẫu"])
         self.tbl_members.setWordWrap(False)
         self.tbl_members.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.tbl_members.verticalHeader().setVisible(False)
@@ -657,41 +681,48 @@ class MainMonitorWindow(QMainWindow):
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
         header.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
         header.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
-        self.tbl_members.setColumnWidth(1, 68)
+        self.tbl_members.setColumnWidth(1, 90)
         self.tbl_members.setColumnWidth(2, 42)
-        self.tbl_members.setColumnWidth(3, 52)
+        self.tbl_members.setColumnWidth(3, 50)
         self.tbl_members.setColumnWidth(4, 42)
         att_layout.addWidget(self.tbl_members)
         right_panel.addWidget(grp_att)
 
-        # 4. Quản lý mẫu ngoại hình (Gallery)
-        grp_enr = QGroupBox("4. Dữ liệu Mẫu ngoại hình (Gallery)")
+        # 4. Quản lý mẫu ngoại hình (Gallery) & Thêm đối tượng mới
+        grp_enr = QGroupBox("4. Kho Dữ liệu Mẫu && Thêm Đối tượng")
         enr_layout = QGridLayout(grp_enr)
         enr_layout.setHorizontalSpacing(8)
         enr_layout.setVerticalSpacing(6)
 
-        enr_layout.addWidget(QLabel("Thành viên:"), 0, 0)
+        enr_layout.addWidget(QLabel("Thêm mới:"), 0, 0)
+        add_box = QHBoxLayout()
+        self.txt_new_name = QLineEdit()
+        self.txt_new_name.setPlaceholderText("Tên đối tượng mới cần tìm...")
+        self.btn_add_target = QPushButton("Thêm")
+        self.btn_add_target.setFixedWidth(55)
+        add_box.addWidget(self.txt_new_name, stretch=1)
+        add_box.addWidget(self.btn_add_target)
+        enr_layout.addLayout(add_box, 0, 1)
+
+        enr_layout.addWidget(QLabel("Chọn nạp:"), 1, 0)
         self.cmb_enroll_member = QComboBox()
-        for m_id in MEMBER_IDS:
-            info = MEMBERS_INFO[m_id]
-            self.cmb_enroll_member.addItem(f"{info['full_name']} ({info['mssv']})", m_id)
-        enr_layout.addWidget(self.cmb_enroll_member, 0, 1)
+        enr_layout.addWidget(self.cmb_enroll_member, 1, 1)
 
         self.btn_quick_capture = QPushButton("Chụp 12 mẫu từ Camera")
         self.btn_import_photos = QPushButton("Nạp ảnh từ máy")
-        enr_layout.addWidget(self.btn_quick_capture, 1, 0)
-        enr_layout.addWidget(self.btn_import_photos, 1, 1)
+        enr_layout.addWidget(self.btn_quick_capture, 2, 0)
+        enr_layout.addWidget(self.btn_import_photos, 2, 1)
 
         self.prg_enroll = QProgressBar()
         self.prg_enroll.setRange(0, 12)
         self.prg_enroll.setValue(0)
         self.prg_enroll.setFormat("Tiến độ thu mẫu: %v / %m")
-        enr_layout.addWidget(self.prg_enroll, 2, 0, 1, 2)
+        enr_layout.addWidget(self.prg_enroll, 3, 0, 1, 2)
 
         self.btn_rebuild_gallery = QPushButton("Quét thư mục gallery")
-        self.btn_clear_member = QPushButton("Xóa mẫu người chọn")
-        enr_layout.addWidget(self.btn_rebuild_gallery, 3, 0)
-        enr_layout.addWidget(self.btn_clear_member, 3, 1)
+        self.btn_clear_member = QPushButton("Xóa mẫu / Gỡ đối tượng")
+        enr_layout.addWidget(self.btn_rebuild_gallery, 4, 0)
+        enr_layout.addWidget(self.btn_clear_member, 4, 1)
         right_panel.addWidget(grp_enr)
 
         right_panel.addStretch(1)
@@ -710,6 +741,10 @@ class MainMonitorWindow(QMainWindow):
         self.cmb_tracker.currentIndexChanged.connect(self._on_tracker_changed)
         self.cmb_backbone.currentIndexChanged.connect(self._on_backbone_changed)
 
+        self.cmb_target_mode.currentIndexChanged.connect(self._on_target_mode_changed)
+        self.btn_add_target.clicked.connect(self._on_add_custom_target)
+        self.txt_new_name.returnPressed.connect(self._on_add_custom_target)
+
         self.btn_quick_capture.clicked.connect(self._on_quick_capture)
         self.btn_import_photos.clicked.connect(self._on_import_photos)
         self.btn_rebuild_gallery.clicked.connect(self._on_rebuild_gallery)
@@ -720,6 +755,87 @@ class MainMonitorWindow(QMainWindow):
         self.worker.enroll_finished.connect(self._on_enroll_finished)
         self.worker.stream_error.connect(self._on_stream_error)
         self.worker.stream_ended.connect(self._on_stream_ended)
+
+    def _populate_target_comboboxes(self, select_member_id: str | None = None) -> None:
+        """Đồng bộ danh sách đối tượng vào 2 ComboBox (chế độ tìm kiếm và nạp mẫu)."""
+        # 1. ComboBox Chế độ tìm kiếm
+        prev_target = self.cmb_target_mode.currentData() if self.cmb_target_mode.count() > 0 else None
+        self.cmb_target_mode.blockSignals(True)
+        self.cmb_target_mode.clear()
+        self.cmb_target_mode.addItem("Nhận diện tất cả đối tượng có mẫu", None)
+        for m_id in MEMBER_IDS:
+            name = MEMBERS_INFO[m_id]["full_name"]
+            self.cmb_target_mode.addItem(f"Chỉ tìm: {name} (Gán ID:01)", m_id)
+
+        target_idx = 0
+        if prev_target is not None:
+            for idx in range(self.cmb_target_mode.count()):
+                if self.cmb_target_mode.itemData(idx) == prev_target:
+                    target_idx = idx
+                    break
+        self.cmb_target_mode.setCurrentIndex(target_idx)
+        self.cmb_target_mode.blockSignals(False)
+
+        # 2. ComboBox Nạp mẫu
+        prev_enroll = self.cmb_enroll_member.currentData() if self.cmb_enroll_member.count() > 0 else None
+        if select_member_id is not None:
+            prev_enroll = select_member_id
+
+        self.cmb_enroll_member.blockSignals(True)
+        self.cmb_enroll_member.clear()
+        for m_id in MEMBER_IDS:
+            info = MEMBERS_INFO[m_id]
+            tag = f" ({info['mssv']})" if info.get("mssv") and info["mssv"] != "---" else ""
+            self.cmb_enroll_member.addItem(f"{info['full_name']}{tag}", m_id)
+
+        enroll_idx = 0
+        if prev_enroll is not None:
+            for idx in range(self.cmb_enroll_member.count()):
+                if self.cmb_enroll_member.itemData(idx) == prev_enroll:
+                    enroll_idx = idx
+                    break
+        self.cmb_enroll_member.setCurrentIndex(enroll_idx)
+        self.cmb_enroll_member.blockSignals(False)
+
+    def _on_target_mode_changed(self) -> None:
+        """Xử lý thay đổi chế độ tìm kiếm: tất cả đối tượng hoặc 1 mục tiêu duy nhất."""
+        target_id = self.cmb_target_mode.currentData()
+        self.pipeline.set_target_filter(target_id)
+        if target_id is not None:
+            t_name = MEMBERS_INFO.get(target_id, {}).get("full_name", target_id)
+            self.lbl_alert.setText(f"Mục tiêu: {t_name} (ID:01)")
+            self.lbl_alert.setStyleSheet(
+                "background-color: #1A365D; color: #90CDF4; border: 1px solid #2B6CB0; "
+                "padding: 3px 10px; border-radius: 4px; font-weight: 600;"
+            )
+        else:
+            self.lbl_alert.setText("Chế độ: Nhận diện tất cả đối tượng")
+            self.lbl_alert.setStyleSheet(
+                "background-color: #1E3329; color: #86EFAC; border: 1px solid #2D523F; "
+                "padding: 3px 10px; border-radius: 4px; font-weight: 600;"
+            )
+        self._refresh_attendance_table()
+
+    def _on_add_custom_target(self) -> None:
+        """Đăng ký đối tượng mới trực tiếp ngay trên giao diện."""
+        name = self.txt_new_name.text().strip()
+        if not name:
+            QMessageBox.warning(self, "Thông báo", "Vui lòng nhập tên đối tượng mới cần thêm.")
+            return
+        try:
+            new_id = register_custom_target(name)
+            self.txt_new_name.clear()
+            self._populate_target_comboboxes(select_member_id=new_id)
+            self._init_attendance_rows()
+            self._refresh_attendance_table()
+            QMessageBox.information(
+                self,
+                "Thành công",
+                f"Đã thêm đối tượng '{name}' vào hệ thống.\n"
+                f"Hãy chọn [Chụp 12 mẫu từ Camera] hoặc [Nạp ảnh từ máy] để lưu mẫu nhận diện.",
+            )
+        except Exception as ex:
+            QMessageBox.critical(self, "Lỗi", f"Không thể thêm đối tượng: {ex}")
 
     def _start_source(self, source: int | str) -> None:
         if self.worker.isRunning():
@@ -794,14 +910,21 @@ class MainMonitorWindow(QMainWindow):
             )
             return
         member_id = self.cmb_enroll_member.currentData()
+        if not member_id:
+            QMessageBox.warning(self, "Thông báo", "Vui lòng chọn đối tượng để chụp mẫu.")
+            return
         self.prg_enroll.setValue(0)
         self.worker.start_quick_enroll(member_id=member_id, num_samples=12)
 
     def _on_import_photos(self) -> None:
         member_id = self.cmb_enroll_member.currentData()
+        if not member_id or member_id not in MEMBERS_INFO:
+            QMessageBox.warning(self, "Thông báo", "Vui lòng chọn đối tượng để nạp ảnh.")
+            return
+        name = MEMBERS_INFO[member_id]["full_name"]
         files, _ = QFileDialog.getOpenFileNames(
             self,
-            f"Chọn ảnh mẫu của {MEMBERS_INFO[member_id]['full_name']}",
+            f"Chọn ảnh mẫu của {name}",
             str(Path.cwd()),
             "Image Files (*.jpg *.jpeg *.png *.bmp)",
         )
@@ -830,23 +953,49 @@ class MainMonitorWindow(QMainWindow):
         QMessageBox.information(
             self,
             "Hoàn tất",
-            f"Đã nạp {len(crops)} ảnh vào hồ sơ {MEMBERS_INFO[member_id]['full_name']} (Tổng: {total} mẫu).",
+            f"Đã nạp {len(crops)} ảnh vào hồ sơ {name} (Tổng: {total} mẫu).",
         )
 
     def _on_rebuild_gallery(self) -> None:
         summary = self.pipeline.identifier.rebuild_gallery_from_folder()
+        self._populate_target_comboboxes()
+        self._init_attendance_rows()
         self._refresh_attendance_table()
         total_vecs = sum(summary.values())
         QMessageBox.information(
             self,
             "Hoàn tất",
-            f"Đã quét thư mục data/dataset/gallery/ (Tổng: {total_vecs} mẫu).",
+            f"Đã quét thư mục data/dataset/gallery/ (Tổng: {total_vecs} mẫu, {len(summary)} đối tượng).",
         )
 
     def _on_clear_member_gallery(self) -> None:
         member_id = self.cmb_enroll_member.currentData()
-        self.pipeline.identifier.clear_gallery(member_id)
-        self._refresh_attendance_table()
+        if not member_id or member_id not in MEMBERS_INFO:
+            return
+        m_name = MEMBERS_INFO[member_id]["full_name"]
+        if member_id in CORE_MEMBER_IDS:
+            reply = QMessageBox.question(
+                self,
+                "Xác nhận xóa mẫu",
+                f"Bạn có chắc muốn xóa toàn bộ mẫu ngoại hình của thành viên '{m_name}'?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            if reply == QMessageBox.StandardButton.Yes:
+                self.pipeline.identifier.clear_gallery(member_id)
+                self._refresh_attendance_table()
+        else:
+            reply = QMessageBox.question(
+                self,
+                "Xác nhận gỡ đối tượng",
+                f"Gỡ hoàn toàn đối tượng mở rộng '{m_name}' khỏi hệ thống và xóa các mẫu liên quan?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            if reply == QMessageBox.StandardButton.Yes:
+                self.pipeline.identifier.clear_gallery(member_id)
+                remove_custom_target(member_id)
+                self._populate_target_comboboxes()
+                self._init_attendance_rows()
+                self._refresh_attendance_table()
 
     def _on_enroll_progress(self, current: int, total: int) -> None:
         self.prg_enroll.setMaximum(total)
@@ -879,18 +1028,36 @@ class MainMonitorWindow(QMainWindow):
             f"FPS: {fps:4.1f}   |   Truy vết: {mode_str}   |   Mô hình: {short_b}   |   Đối tượng: {active_count}{rec_tag}"
         )
 
-        if stranger_count > 0:
-            self.lbl_alert.setText(f"Cảnh báo: {stranger_count} người lạ (Unknown)")
-            self.lbl_alert.setStyleSheet(
-                "background-color: #3B1D1D; color: #FCA5A5; border: 1px solid #692B2B; "
-                "padding: 3px 10px; border-radius: 4px; font-weight: 600;"
-            )
+        # Cập nhật thông báo trạng thái theo ngữ cảnh tìm kiếm
+        target_id = self.pipeline.target_member_id
+        if target_id is not None:
+            t_name = MEMBERS_INFO.get(target_id, {}).get("full_name", target_id)
+            t_status = status_dict.get(target_id, {})
+            if t_status.get("present"):
+                self.lbl_alert.setText(f"MỤC TIÊU: {t_name} ĐANG BÁM VẾT (ID:01)")
+                self.lbl_alert.setStyleSheet(
+                    "background-color: #1E3329; color: #86EFAC; border: 1px solid #2D523F; "
+                    "padding: 3px 10px; border-radius: 4px; font-weight: 600;"
+                )
+            else:
+                self.lbl_alert.setText(f"Đang tìm: {t_name} ({stranger_count} người trong vùng)")
+                self.lbl_alert.setStyleSheet(
+                    "background-color: #382814; color: #FBD38D; border: 1px solid #744210; "
+                    "padding: 3px 10px; border-radius: 4px; font-weight: 600;"
+                )
         else:
-            self.lbl_alert.setText("Trạng thái: Bình thường")
-            self.lbl_alert.setStyleSheet(
-                "background-color: #1E3329; color: #86EFAC; border: 1px solid #2D523F; "
-                "padding: 3px 10px; border-radius: 4px; font-weight: 600;"
-            )
+            if stranger_count > 0:
+                self.lbl_alert.setText(f"Cảnh báo: {stranger_count} người lạ (Unknown)")
+                self.lbl_alert.setStyleSheet(
+                    "background-color: #3B1D1D; color: #FCA5A5; border: 1px solid #692B2B; "
+                    "padding: 3px 10px; border-radius: 4px; font-weight: 600;"
+                )
+            else:
+                self.lbl_alert.setText("Trạng thái: Bình thường")
+                self.lbl_alert.setStyleSheet(
+                    "background-color: #1E3329; color: #86EFAC; border: 1px solid #2D523F; "
+                    "padding: 3px 10px; border-radius: 4px; font-weight: 600;"
+                )
 
         self._refresh_attendance_table(status_dict)
 
@@ -920,7 +1087,7 @@ class MainMonitorWindow(QMainWindow):
             st = status_dict.get(m_id, {"present": False, "similarity": 0.0, "track_id": None})
             is_present = st["present"]
 
-            status_text = "Có mặt" if is_present else "Vắng"
+            status_text = "Đang bám vết" if is_present else "Ngoài vùng"
             item_status = self.tbl_members.item(row_idx, 1)
             if item_status is not None and item_status.text() != status_text:
                 item_status.setText(status_text)

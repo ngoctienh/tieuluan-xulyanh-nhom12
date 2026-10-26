@@ -181,31 +181,48 @@ class TrackingPipeline:
         self.draw_trajectory = True
         self.show_hud = True
 
+        # target_member_id = None -> Nhận diện tất cả đối tượng đã lưu mẫu
+        # target_member_id = "<id>" -> Chỉ tìm kiếm duy nhất đối tượng đó trong đám đông (gán ID:01, còn lại khung Đỏ ID:02+)
+        self.target_member_id: str | None = None
+        self._crowd_id_map: dict[int, int] = {}
+        self._next_crowd_id: int = 2
+
         self.frame_idx = 0
         self._fps_ema = 0.0
-        self.attendance_status: dict[str, dict] = {
-            m_id: {
-                "present": False,
-                "last_seen": "---",
-                "similarity": 0.0,
-                "track_id": None,
-            }
-            for m_id in MEMBER_IDS
-        }
+        self.attendance_status: dict[str, dict] = {}
+        self._sync_status_keys()
         self.stranger_count = 0
         self.last_raw_detections: list[dict] = []
 
+    def _sync_status_keys(self) -> None:
+        for m_id in MEMBER_IDS:
+            if m_id not in self.attendance_status:
+                self.attendance_status[m_id] = {
+                    "present": False,
+                    "last_seen": "---",
+                    "similarity": 0.0,
+                    "track_id": None,
+                }
+        for stale_id in list(self.attendance_status.keys()):
+            if stale_id not in MEMBER_IDS:
+                self.attendance_status.pop(stale_id, None)
+
+    def set_target_filter(self, target_id: str | None) -> None:
+        """Đặt chế độ tìm kiếm: None (tất cả mẫu trong kho) hoặc mã của 1 đối tượng mục tiêu duy nhất."""
+        self.target_member_id = target_id
+        self._crowd_id_map = {}
+        self._next_crowd_id = 2
+        for trk in self.tracker.tracks:
+            trk.vote_history.clear()
+
     def reset_session(self) -> None:
         self.tracker.reset()
+        self._crowd_id_map = {}
+        self._next_crowd_id = 2
         self.frame_idx = 0
         self._fps_ema = 0.0
-        for m_id in MEMBER_IDS:
-            self.attendance_status[m_id] = {
-                "present": False,
-                "last_seen": "---",
-                "similarity": 0.0,
-                "track_id": None,
-            }
+        self.attendance_status = {}
+        self._sync_status_keys()
         self.stranger_count = 0
         self.last_raw_detections = []
 
@@ -249,6 +266,8 @@ class TrackingPipeline:
 
                 if best_iou > 0.75 and not overlapping_person and matched_trk.last_embedding is not None:
                     cached_name, cached_sim = matched_trk.get_stable_identity(theta=self.theta)
+                    if self.target_member_id is not None and cached_name != self.target_member_id:
+                        cached_name = UNKNOWN_ID
                     dets_with_reid[d_idx]["embedding"] = matched_trk.last_embedding
                     dets_with_reid[d_idx]["raw_name"] = cached_name
                     dets_with_reid[d_idx]["similarity"] = cached_sim
@@ -259,13 +278,44 @@ class TrackingPipeline:
 
         if need_reid_indices:
             crops_to_run = [raw_dets[i]["crop"] for i in need_reid_indices]
-            reid_results = self.identifier.identify(crops_to_run, theta=self.theta)
+            reid_results = self.identifier.identify(
+                crops_to_run, theta=self.theta, target_id=self.target_member_id
+            )
             for idx, r_out in zip(need_reid_indices, reid_results):
                 dets_with_reid[idx].update(r_out)
 
-        active_tracks = self.tracker.update(dets_with_reid, theta=self.theta)
+        raw_tracks = self.tracker.update(dets_with_reid, theta=self.theta)
+        self._sync_status_keys()
 
-        # Cập nhật bảng điểm danh thời gian thực cho 5 thành viên + đếm người lạ
+        # Xử lý gán ID theo chế độ:
+        # - Nếu đang ở chế độ "Chỉ tìm 1 đối tượng": mục tiêu khớp tốt nhất được gán ID:01,
+        #   tất cả các đối tượng còn lại trong đám đông giữ khung Đỏ Unknown với ID cố định từ 02, 03, 04...
+        active_tracks: list[dict] = []
+        if self.target_member_id is not None:
+            matched_candidates = [
+                (i, t) for i, t in enumerate(raw_tracks) if t["member_id"] == self.target_member_id
+            ]
+            best_target_idx: int | None = None
+            if matched_candidates:
+                best_target_idx = max(matched_candidates, key=lambda pair: pair[1]["similarity"])[0]
+
+            for i, trk in enumerate(raw_tracks):
+                item = dict(trk)
+                orig_tid = item["track_id"]
+                if i == best_target_idx:
+                    item["track_id"] = 1
+                else:
+                    item["member_id"] = UNKNOWN_ID
+                    item["stable_name"] = get_member_display_name(UNKNOWN_ID)
+                    if orig_tid not in self._crowd_id_map:
+                        self._crowd_id_map[orig_tid] = self._next_crowd_id
+                        self._next_crowd_id += 1
+                    item["track_id"] = self._crowd_id_map[orig_tid]
+                active_tracks.append(item)
+        else:
+            active_tracks = raw_tracks
+
+        # Cập nhật trạng thái giám sát đối tượng thời gian thực + đếm đối tượng chưa định danh (Unknown)
         now_str = datetime.now().strftime("%H:%M:%S")
         currently_present = set()
         strangers = 0
