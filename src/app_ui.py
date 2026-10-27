@@ -785,8 +785,7 @@ class MainMonitorWindow(QMainWindow):
         self.cmb_enroll_member.clear()
         for m_id in MEMBER_IDS:
             info = MEMBERS_INFO[m_id]
-            tag = f" ({info['mssv']})" if info.get("mssv") and info["mssv"] != "---" else ""
-            self.cmb_enroll_member.addItem(f"{info['full_name']}{tag}", m_id)
+            self.cmb_enroll_member.addItem(info["full_name"], m_id)
 
         enroll_idx = 0
         if prev_enroll is not None:

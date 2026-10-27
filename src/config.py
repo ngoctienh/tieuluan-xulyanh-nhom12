@@ -41,35 +41,30 @@ MEMBERS_INFO: dict[str, dict] = {
     "Khanh": {
         "full_name": "Huỳnh Nguyên Khánh",
         "ascii_name": "Huynh Nguyen Khanh",
-        "mssv": "2431540025",
         "color_bgr": (255, 140, 30),   # Xanh dương
         "color_hex": "#1E8CFF",
     },
     "Duc": {
         "full_name": "Vũ Hoàng Anh Đức",
         "ascii_name": "Vu Hoang Anh Duc",
-        "mssv": "2431540037",
         "color_bgr": (60, 195, 60),    # Xanh lá
         "color_hex": "#3CC33C",
     },
     "Phat": {
         "full_name": "Đinh Hoàng Hữu Phát",
         "ascii_name": "Dinh Hoang Huu Phat",
-        "mssv": "2431540034",
         "color_bgr": (0, 165, 245),    # Cam vàng
         "color_hex": "#F5A500",
     },
     "Tien": {
         "full_name": "Hồ Ngọc Tiến",
         "ascii_name": "Ho Ngoc Tien",
-        "mssv": "2431540053",
         "color_bgr": (210, 60, 190),   # Tím hồng
         "color_hex": "#BE3CD2",
     },
     "Nghi": {
         "full_name": "Đinh Lê Lâm Nghi",
         "ascii_name": "Dinh Le Lam Nghi",
-        "mssv": "2431540267",
         "color_bgr": (195, 200, 20),   # Xanh ngọc
         "color_hex": "#14C8C3",
     },
@@ -82,7 +77,6 @@ UNKNOWN_ID = "Unknown"
 UNKNOWN_INFO = {
     "full_name": "Unknown",
     "ascii_name": "Unknown",
-    "mssv": "---",
     "color_bgr": (45, 45, 235),        # Đỏ cảnh báo cho mọi đối tượng không khớp / ngoài mục tiêu
     "color_hex": "#EB2D2D",
 }
@@ -154,7 +148,6 @@ def load_custom_profiles() -> None:
             MEMBERS_INFO[m_id] = {
                 "full_name": str(info.get("full_name", m_id)),
                 "ascii_name": str(info.get("ascii_name", _strip_vietnamese(str(info.get("full_name", m_id))))),
-                "mssv": str(info.get("mssv", "Mở rộng")),
                 "color_bgr": (int(bgr[0]), int(bgr[1]), int(bgr[2])),
                 "color_hex": str(info.get("color_hex", "#2DD25F")),
             }
@@ -171,7 +164,6 @@ def save_custom_profiles() -> None:
         m_id: {
             "full_name": info["full_name"],
             "ascii_name": info["ascii_name"],
-            "mssv": info.get("mssv", "Mở rộng"),
             "color_bgr": list(info["color_bgr"]),
             "color_hex": info["color_hex"],
         }
@@ -198,7 +190,6 @@ def register_custom_target(full_name: str, explicit_id: str | None = None) -> st
     MEMBERS_INFO[m_id] = {
         "full_name": clean_name,
         "ascii_name": _strip_vietnamese(clean_name),
-        "mssv": "Mở rộng",
         "color_bgr": color_bgr,
         "color_hex": color_hex,
     }
