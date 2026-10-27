@@ -15,13 +15,14 @@ from pathlib import Path
 import time
 import cv2
 import numpy as np
-from PyQt6.QtCore import QEasingCurve, QRect, Qt, QThread, QTimer, QVariantAnimation, pyqtSignal
+from PyQt6.QtCore import QEasingCurve, QRect, QStringListModel, Qt, QThread, QTimer, QVariantAnimation, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QImage, QMouseEvent, QPainter, QPen
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QCheckBox,
     QComboBox,
+    QCompleter,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -50,6 +51,7 @@ from src.config import (
     MEMBER_IDS,
     MEMBERS_INFO,
     OUTPUTS_DIR,
+    _strip_vietnamese,
     ensure_directories,
     register_custom_target,
     remove_custom_target,
@@ -533,6 +535,7 @@ class MainMonitorWindow(QMainWindow):
         self.pipeline = pipeline
         self.pipeline.show_hud = False
         self.worker = VideoStreamWorker(self.pipeline)
+        self._current_table_ids: list[str] = []
 
         self.setWindowTitle("Nhóm 12 - Nhận diện, Tìm kiếm và Truy vết Đối tượng (YOLOv8 + Re-ID + DeepSORT)")
         self.resize(1240, 720)
@@ -657,8 +660,33 @@ class MainMonitorWindow(QMainWindow):
         att_layout.setContentsMargins(8, 8, 8, 8)
         att_layout.setSpacing(6)
 
+        # Thanh tìm kiếm nhanh họ và tên (hỗ trợ có dấu và không dấu)
+        search_box = QHBoxLayout()
+        search_box.setSpacing(6)
+        lbl_search = QLabel("Tìm kiếm:")
+        lbl_search.setFixedWidth(55)
+        search_box.addWidget(lbl_search)
+
+        self.txt_search_target = QLineEdit()
+        self.txt_search_target.setPlaceholderText("Gõ họ tên đối tượng (vd: Tiến, Dũng, Khánh)...")
+        self._target_completer = QCompleter(self)
+        self._target_completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        self._target_completer.setFilterMode(Qt.MatchFlag.MatchContains)
+        self.txt_search_target.setCompleter(self._target_completer)
+        search_box.addWidget(self.txt_search_target, stretch=1)
+
+        self.btn_reset_target = QPushButton("Tất cả")
+        self.btn_reset_target.setToolTip("Quay lại chế độ nhận diện toàn bộ đối tượng")
+        self.btn_reset_target.setFixedWidth(55)
+        search_box.addWidget(self.btn_reset_target)
+        att_layout.addLayout(search_box)
+
+        # Chọn chế độ tìm kiếm qua Dropdown
         mode_box = QHBoxLayout()
-        mode_box.addWidget(QLabel("Chế độ:"))
+        mode_box.setSpacing(6)
+        lbl_mode = QLabel("Chế độ:")
+        lbl_mode.setFixedWidth(55)
+        mode_box.addWidget(lbl_mode)
         self.cmb_target_mode = QComboBox()
         mode_box.addWidget(self.cmb_target_mode, stretch=1)
         att_layout.addLayout(mode_box)
@@ -686,6 +714,12 @@ class MainMonitorWindow(QMainWindow):
         self.tbl_members.setColumnWidth(3, 50)
         self.tbl_members.setColumnWidth(4, 42)
         att_layout.addWidget(self.tbl_members)
+
+        self.chk_active_only = QCheckBox("Chỉ hiện đối tượng trong khung hình / mục tiêu")
+        self.chk_active_only.setChecked(True)
+        self.chk_active_only.setToolTip("Khi bật, bảng chỉ hiển thị người đang xuất hiện hoặc mục tiêu đang tìm (tối ưu khi dữ liệu có hàng nghìn người)")
+        att_layout.addWidget(self.chk_active_only)
+
         right_panel.addWidget(grp_att)
 
         # 4. Quản lý mẫu ngoại hình (Gallery) & Thêm đối tượng mới
@@ -741,6 +775,10 @@ class MainMonitorWindow(QMainWindow):
         self.cmb_tracker.currentIndexChanged.connect(self._on_tracker_changed)
         self.cmb_backbone.currentIndexChanged.connect(self._on_backbone_changed)
 
+        self.btn_reset_target.clicked.connect(self._on_reset_target_mode)
+        self._target_completer.activated[str].connect(self._on_search_target_selected)
+        self.txt_search_target.returnPressed.connect(self._on_search_target_entered)
+        self.chk_active_only.toggled.connect(self._on_toggle_active_only)
         self.cmb_target_mode.currentIndexChanged.connect(self._on_target_mode_changed)
         self.btn_add_target.clicked.connect(self._on_add_custom_target)
         self.txt_new_name.returnPressed.connect(self._on_add_custom_target)
@@ -757,12 +795,12 @@ class MainMonitorWindow(QMainWindow):
         self.worker.stream_ended.connect(self._on_stream_ended)
 
     def _populate_target_comboboxes(self, select_member_id: str | None = None) -> None:
-        """Đồng bộ danh sách đối tượng vào 2 ComboBox (chế độ tìm kiếm và nạp mẫu)."""
+        """Đồng bộ danh sách đối tượng vào ComboBox và danh sách gợi ý tìm kiếm (Auto-complete)."""
         # 1. ComboBox Chế độ tìm kiếm
         prev_target = self.cmb_target_mode.currentData() if self.cmb_target_mode.count() > 0 else None
         self.cmb_target_mode.blockSignals(True)
         self.cmb_target_mode.clear()
-        self.cmb_target_mode.addItem("Nhận diện tất cả đối tượng có mẫu", None)
+        self.cmb_target_mode.addItem("Tất cả (Nhận diện toàn bộ)", None)
         for m_id in MEMBER_IDS:
             name = MEMBERS_INFO[m_id]["full_name"]
             self.cmb_target_mode.addItem(f"Chỉ tìm: {name} (Gán ID:01)", m_id)
@@ -775,6 +813,12 @@ class MainMonitorWindow(QMainWindow):
                     break
         self.cmb_target_mode.setCurrentIndex(target_idx)
         self.cmb_target_mode.blockSignals(False)
+
+        # Cập nhật danh sách gợi ý cho ô tìm kiếm
+        search_candidates = ["Tất cả (Nhận diện toàn bộ)"] + [
+            MEMBERS_INFO[m]["full_name"] for m in MEMBER_IDS if m in MEMBERS_INFO
+        ]
+        self._target_completer.setModel(QStringListModel(search_candidates, self._target_completer))
 
         # 2. ComboBox Nạp mẫu
         prev_enroll = self.cmb_enroll_member.currentData() if self.cmb_enroll_member.count() > 0 else None
@@ -796,18 +840,84 @@ class MainMonitorWindow(QMainWindow):
         self.cmb_enroll_member.setCurrentIndex(enroll_idx)
         self.cmb_enroll_member.blockSignals(False)
 
+    def _find_member_by_name(self, query: str) -> str | None:
+        """Tìm member_id theo họ và tên (hỗ trợ cả gõ có dấu và không dấu)."""
+        q = _strip_vietnamese(query).strip().lower()
+        if not q:
+            return None
+        # Ưu tiên 1: Khớp chính xác tên hoặc tên không dấu
+        for m_id in MEMBER_IDS:
+            fn = MEMBERS_INFO[m_id]["full_name"]
+            fn_strip = _strip_vietnamese(fn).strip().lower()
+            if q == fn.strip().lower() or q == fn_strip:
+                return m_id
+        # Ưu tiên 2: Khớp chuỗi con trong tên có dấu hoặc không dấu
+        for m_id in MEMBER_IDS:
+            fn = MEMBERS_INFO[m_id]["full_name"]
+            fn_strip = _strip_vietnamese(fn).strip().lower()
+            if q in fn.lower() or q in fn_strip:
+                return m_id
+        return None
+
+    def _on_search_target_selected(self, text: str) -> None:
+        """Khi người dùng nhấp chọn gợi ý từ ô tìm kiếm."""
+        if "tất cả" in text.lower():
+            self._on_reset_target_mode()
+            return
+        m_id = self._find_member_by_name(text)
+        if m_id is not None:
+            for idx in range(self.cmb_target_mode.count()):
+                if self.cmb_target_mode.itemData(idx) == m_id:
+                    self.cmb_target_mode.setCurrentIndex(idx)
+                    break
+
+    def _on_search_target_entered(self) -> None:
+        """Khi người dùng gõ họ tên rồi nhấn Enter trong ô tìm kiếm."""
+        text = self.txt_search_target.text().strip()
+        if not text or "tất cả" in text.lower():
+            self._on_reset_target_mode()
+            return
+        m_id = self._find_member_by_name(text)
+        if m_id is not None:
+            for idx in range(self.cmb_target_mode.count()):
+                if self.cmb_target_mode.itemData(idx) == m_id:
+                    self.cmb_target_mode.setCurrentIndex(idx)
+                    return
+        QMessageBox.information(
+            self,
+            "Không tìm thấy",
+            f"Không tìm thấy đối tượng nào có tên chứa '{text}'.",
+        )
+
+    def _on_reset_target_mode(self) -> None:
+        """Quay lại chế độ nhận diện toàn bộ đối tượng (nút [Tất cả])."""
+        self.txt_search_target.blockSignals(True)
+        self.txt_search_target.clear()
+        self.txt_search_target.blockSignals(False)
+        self.cmb_target_mode.setCurrentIndex(0)
+
+    def _on_toggle_active_only(self, checked: bool) -> None:
+        """Chuyển đổi chế độ chỉ hiển thị đối tượng đang bám vết / mục tiêu."""
+        self._refresh_attendance_table()
+
     def _on_target_mode_changed(self) -> None:
         """Xử lý thay đổi chế độ tìm kiếm: tất cả đối tượng hoặc 1 mục tiêu duy nhất."""
         target_id = self.cmb_target_mode.currentData()
         self.pipeline.set_target_filter(target_id)
         if target_id is not None:
             t_name = MEMBERS_INFO.get(target_id, {}).get("full_name", target_id)
+            self.txt_search_target.blockSignals(True)
+            self.txt_search_target.setText(t_name)
+            self.txt_search_target.blockSignals(False)
             self.lbl_alert.setText(f"Mục tiêu: {t_name} (ID:01)")
             self.lbl_alert.setStyleSheet(
                 "background-color: #1A365D; color: #90CDF4; border: 1px solid #2B6CB0; "
                 "padding: 3px 10px; border-radius: 4px; font-weight: 600;"
             )
         else:
+            self.txt_search_target.blockSignals(True)
+            self.txt_search_target.clear()
+            self.txt_search_target.blockSignals(False)
             self.lbl_alert.setText("Chế độ: Nhận diện tất cả đối tượng")
             self.lbl_alert.setStyleSheet(
                 "background-color: #1E3329; color: #86EFAC; border: 1px solid #2D523F; "
@@ -1060,11 +1170,14 @@ class MainMonitorWindow(QMainWindow):
 
         self._refresh_attendance_table(status_dict)
 
-    def _init_attendance_rows(self) -> None:
-        """Khởi tạo sẵn các ô trong bảng 1 lần duy nhất để cập nhật tại chỗ không làm giật thanh cuộn."""
-        self.tbl_members.setRowCount(len(MEMBER_IDS))
-        for row_idx, m_id in enumerate(MEMBER_IDS):
-            info = MEMBERS_INFO[m_id]
+    def _init_attendance_rows(self, visible_ids: list[str] | None = None) -> None:
+        """Khởi tạo các dòng trong bảng hiển thị danh sách đối tượng."""
+        if visible_ids is None:
+            visible_ids = list(MEMBER_IDS)
+        self._current_table_ids = list(visible_ids)
+        self.tbl_members.setRowCount(len(self._current_table_ids))
+        for row_idx, m_id in enumerate(self._current_table_ids):
+            info = MEMBERS_INFO.get(m_id, {"full_name": m_id})
             item_name = QTableWidgetItem(info["full_name"])
             item_name.setForeground(QColor("#E5E7EB"))
             self.tbl_members.setItem(row_idx, 0, item_name)
@@ -1078,19 +1191,39 @@ class MainMonitorWindow(QMainWindow):
         if status_dict is None:
             status_dict = self.pipeline.attendance_status
         gallery_counts = self.pipeline.identifier.get_gallery_summary()
+        target_id = self.pipeline.target_member_id
 
-        if self.tbl_members.rowCount() != len(MEMBER_IDS):
-            self._init_attendance_rows()
+        # Xác định danh sách ID cần hiển thị
+        active_ids = [m for m in MEMBER_IDS if status_dict.get(m, {}).get("present")]
+        if target_id is not None:
+            # Ghim mục tiêu đang tìm kiếm lên hàng đầu tiên
+            visible_ids = [target_id] + [m for m in active_ids if m != target_id]
+        elif self.chk_active_only.isChecked():
+            # Nếu bật lọc: chỉ hiện người đang có mặt (nếu chưa có ai thì hiện nhóm mặc định)
+            visible_ids = active_ids if active_ids else list(CORE_MEMBER_IDS)
+        else:
+            visible_ids = list(MEMBER_IDS)
 
-        for row_idx, m_id in enumerate(MEMBER_IDS):
+        if visible_ids != self._current_table_ids:
+            self._init_attendance_rows(visible_ids)
+
+        for row_idx, m_id in enumerate(self._current_table_ids):
             st = status_dict.get(m_id, {"present": False, "similarity": 0.0, "track_id": None})
             is_present = st["present"]
+            is_target = (m_id == target_id)
 
-            status_text = "Đang bám vết" if is_present else "Ngoài vùng"
+            if is_target:
+                status_text = "Mục tiêu (Có mặt)" if is_present else "Mục tiêu (Chờ)"
+            else:
+                status_text = "Đang bám vết" if is_present else "Ngoài vùng"
+
             item_status = self.tbl_members.item(row_idx, 1)
-            if item_status is not None and item_status.text() != status_text:
+            if item_status is not None:
                 item_status.setText(status_text)
-                if is_present:
+                if is_target:
+                    item_status.setBackground(QColor("#1A365D"))
+                    item_status.setForeground(QColor("#90CDF4"))
+                elif is_present:
                     item_status.setBackground(QColor("#1E3329"))
                     item_status.setForeground(QColor("#86EFAC"))
                 else:
