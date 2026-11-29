@@ -1,5 +1,5 @@
 """
-[NHIỆM VỤ 2] Script huấn luyện mạng Re-ID (ResNet-50 / MobileNetV3) & xây dựng Gallery (scripts/train_reid.py).
+[NHIỆM VỤ 2] Script huấn luyện mạng Re-ID (MobileNetV3-Large) & xây dựng Gallery (scripts/train_reid.py).
 - Áp dụng đầy đủ kỹ thuật tăng cường dữ liệu Re-ID:
   + Random Horizontal Flip, Color Jittering, Random Erasing (mô phỏng che khuất).
 - Hàm mất mát kết hợp: Label-Smoothed Cross-Entropy Loss + Batch-Hard Triplet Margin Loss.
@@ -133,13 +133,13 @@ def evaluate_rank1(model: nn.Module, val_loader: DataLoader, gal_loader: DataLoa
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Huấn luyện mạng Person Re-ID & tạo cơ sở dữ liệu Gallery.")
+    parser = argparse.ArgumentParser(description="Huấn luyện mạng Person Re-ID (MobileNetV3-Large) & tạo cơ sở dữ liệu Gallery.")
     parser.add_argument(
         "--backbone",
         type=str,
         default=DEFAULT_REID_BACKBONE,
-        choices=["mobilenet_v3_large", "resnet50"],
-        help="Kiến trúc Backbone Re-ID.",
+        choices=["mobilenet_v3_large"],
+        help="Kiến trúc Backbone Re-ID (MobileNetV3-Large).",
     )
     parser.add_argument("--epochs", type=int, default=20, help="Số vòng lặp huấn luyện.")
     parser.add_argument("--batch-size", type=int, default=16, help="Kích thước batch.")

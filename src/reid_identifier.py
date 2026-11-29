@@ -1,8 +1,6 @@
 """
 [NHIỆM VỤ 2] Mô-đun Trích xuất đặc trưng hình dáng & Định danh Re-ID (src/reid_identifier.py).
-- Hỗ trợ 2 mạng Backbone theo danh mục gợi ý của Giảng viên:
-  1. MobileNetV3-Large (nhẹ, tốc độ cao trên CPU/Laptop)
-  2. ResNet-50 (độ chính xác cao)
+- Sử dụng duy nhất mạng Backbone MobileNetV3-Large (nhẹ, tối ưu tốc độ cao trên CPU/Laptop).
 - Kiến trúc Part-based Horizontal Stripe Pooling (3 dải cơ thể: Đầu-Vai, Thân trên, Thân dưới)
   kết hợp Global Pooling + BNNeck xuất vector ngoại hình 512 chiều chuẩn hóa L2.
 - Định danh tập mở (Open-set Identification) qua Cosine Similarity với ngưỡng theta
@@ -42,7 +40,7 @@ IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32).reshape(1, 3, 1
 
 class ReIDBackboneNet(nn.Module):
     """
-    Mạng trích xuất đặc trưng hình dáng Person Re-ID (ResNet-50 / MobileNetV3-Large).
+    Mạng trích xuất đặc trưng hình dáng Person Re-ID dựa trên MobileNetV3-Large.
     Kết hợp chia dải ngang cơ thể (3-Stripe Part Pooling) + Global Max Pooling + BNNeck -> 512-dim L2.
     """
 
@@ -54,33 +52,13 @@ class ReIDBackboneNet(nn.Module):
         pretrained: bool = True,
     ) -> None:
         super().__init__()
-        self.backbone_name = backbone_name.lower()
+        self.backbone_name = "mobilenet_v3_large"
         self.embedding_dim = embedding_dim
 
-        if self.backbone_name == "resnet50":
-            weights = models.ResNet50_Weights.DEFAULT if pretrained else None
-            base = models.resnet50(weights=weights)
-            # Giữ độ phân giải không gian tốt hơn ở tầng layer4 cho bài toán Re-ID (stride=1)
-            base.layer4[0].conv2.stride = (1, 1)
-            base.layer4[0].downsample[0].stride = (1, 1)
-            self.features = nn.Sequential(
-                base.conv1,
-                base.bn1,
-                base.relu,
-                base.maxpool,
-                base.layer1,
-                base.layer2,
-                base.layer3,
-                base.layer4,
-            )
-            feat_channels = 2048
-        elif self.backbone_name in ("mobilenet_v3_large", "mobilenetv3"):
-            weights = models.MobileNet_V3_Large_Weights.DEFAULT if pretrained else None
-            base = models.mobilenet_v3_large(weights=weights)
-            self.features = base.features
-            feat_channels = 960
-        else:
-            raise ValueError(f"Backbone '{backbone_name}' không được hỗ trợ. Chọn 'mobilenet_v3_large' hoặc 'resnet50'.")
+        weights = models.MobileNet_V3_Large_Weights.DEFAULT if pretrained else None
+        base = models.mobilenet_v3_large(weights=weights)
+        self.features = base.features
+        feat_channels = 960
 
         # Chia bản đồ đặc trưng thành 3 dải cơ thể theo chiều dọc + 1 nhánh toàn cục
         self.stripe_pool = nn.AdaptiveAvgPool2d((3, 1))
@@ -163,7 +141,7 @@ class ReIDIdentifier:
     ) -> None:
         ensure_directories()
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
-        self.backbone_name = backbone_name
+        self.backbone_name = DEFAULT_REID_BACKBONE
         self.weights_path = Path(weights_path)
         self.gallery_npz_path = Path(gallery_npz_path)
         self.is_finetuned = False
@@ -188,21 +166,12 @@ class ReIDIdentifier:
         self.load_gallery()
 
     def _load_checkpoint_if_available(self) -> None:
-        """Tự động nạp trọng số đã huấn luyện trên tập dữ liệu 5 thành viên nếu có."""
+        """Tự động nạp trọng số MobileNetV3-Large đã huấn luyện trên tập dữ liệu 5 thành viên nếu có."""
         if not self.weights_path.exists():
             return
         try:
             ckpt = torch.load(str(self.weights_path), map_location="cpu", weights_only=False)
             state_dict = ckpt.get("model_state_dict", ckpt)
-            ckpt_backbone = ckpt.get("backbone_name", self.backbone_name)
-            if ckpt_backbone != self.backbone_name:
-                self.backbone_name = ckpt_backbone
-                self.model = ReIDBackboneNet(
-                    backbone_name=self.backbone_name,
-                    embedding_dim=EMBEDDING_DIM,
-                    num_classes=ckpt.get("num_classes", len(MEMBER_IDS)),
-                    pretrained=False,
-                )
             self.model.load_state_dict(state_dict, strict=False)
             self.is_finetuned = True
         except Exception as exc:

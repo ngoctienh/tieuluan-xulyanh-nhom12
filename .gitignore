@@ -16,18 +16,12 @@ env/
 .idea/
 .vscode/
 
-# Dữ liệu video thô & tập ảnh huấn luyện nặng (lưu trên Google Drive nhóm)
+# Dữ liệu video thô nặng
 data/raw_videos/*
 !data/raw_videos/.gitkeep
 
-data/dataset/train/*
-!data/dataset/train/.gitkeep
-
-data/dataset/gallery/*
-!data/dataset/gallery/.gitkeep
-
-data/dataset/test/*
-!data/dataset/test/.gitkeep
+# File Word báo cáo nộp riêng
+*.docx
 
 # Trọng số mô hình học sâu (.pt, .pth, .onnx)
 weights/*

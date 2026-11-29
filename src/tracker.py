@@ -5,7 +5,6 @@
   + Khoảng cách động học Mahalanobis d^(1)(i, j) (có cổng kiểm định Chi-bình phương 95%)
   + Khoảng cách ngoại hình Cosine nhỏ nhất d^(2)(i, j) trên ngân hàng đặc trưng của Track:
     c_{i,j} = lambda * d^(1)(i, j) + (1 - lambda) * d^(2)(i, j)
-- Hỗ trợ chuyển đổi chế độ 'deepsort' và 'sort' (thuần hình học IoU) phục vụ thực nghiệm đối chứng (Ablation Study).
 - Tích hợp Bỏ phiếu đa số trên cửa sổ trượt thời gian (Temporal Majority Voting) chống nhấp nháy tên.
 """
 
@@ -295,7 +294,7 @@ class Track:
 
 class DeepSORTTracker:
     """
-    Bộ quản lý truy vết đa đối tượng DeepSORT (hỗ trợ cả chế độ SORT thuần túy để đối chứng).
+    Bộ quản lý truy vết đa đối tượng DeepSORT (8D Kalman Filter + Matching Cascade + Hungarian).
     """
 
     def __init__(
@@ -306,7 +305,6 @@ class DeepSORTTracker:
         max_iou_dist: float = 0.70,
         lambda_weight: float = DEFAULT_LAMBDA_WEIGHT,
         voting_window: int = DEFAULT_VOTING_WINDOW,
-        mode: str = "deepsort",
     ) -> None:
         self.max_age = max_age
         self.n_init = n_init
@@ -314,7 +312,7 @@ class DeepSORTTracker:
         self.max_iou_dist = max_iou_dist
         self.lambda_weight = lambda_weight
         self.voting_window = voting_window
-        self.mode = mode.lower()  # "deepsort" hoặc "sort"
+        self.mode = "deepsort"
 
         self.kf = KalmanFilter8D()
         self.tracks: list[Track] = []
@@ -420,7 +418,7 @@ class DeepSORTTracker:
 
         # Bước 1: Matching Cascade ưu tiên các Track vừa mới cập nhật gần đây nhất
         has_embeddings = len(detections) > 0 and detections[0].get("embedding") is not None
-        if self.mode == "deepsort" and has_embeddings and confirmed_tracks:
+        if has_embeddings and confirmed_tracks:
             for level in range(1, self.max_age + 1):
                 if not unmatched_dets:
                     break
@@ -446,7 +444,6 @@ class DeepSORTTracker:
             ]
             iou_candidates = unconfirmed_tracks + rem_confirmed
         else:
-            # Chế độ SORT thuần túy: chỉ dùng IoU + Kalman, không dùng vector ngoại hình
             iou_candidates = confirmed_tracks + unconfirmed_tracks
             unmatched_older = []
 

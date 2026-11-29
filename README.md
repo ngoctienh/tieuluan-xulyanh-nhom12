@@ -2,7 +2,7 @@
 
 - **Học phần:** Xử lý ảnh và thị giác máy tính (`010100086902`)
 - **Giảng viên hướng dẫn:** ThS. Hồ Văn Quí
-- **Kiến trúc mô hình:** `YOLOv8n` (Object Detection) + `MobileNetV3-Large / ResNet-50` (3-Stripe Part-based Re-ID + BNNeck) + `DeepSORT` (8D Kalman Filter + Hungarian Matching + Temporal Majority Voting)
+- **Kiến trúc mô hình:** `YOLOv8n` (Object Detection) + `MobileNetV3-Large` (3-Stripe Part-based Re-ID + BNNeck) + `DeepSORT` (8D Kalman Filter + Hungarian Matching + Temporal Majority Voting)
 
 ---
 
@@ -27,7 +27,7 @@ python main.py
 ```
 Trên giao diện, bạn có thể:
 - Nhấn **🎥 Mở Webcam Trực Tiếp** hoặc **📂 Chọn File Video (.mp4)**.
-- Chuyển đổi trực tiếp giữa `MobileNetV3-Large` và `ResNet-50`, hoặc bật đối chứng `DeepSORT` vs `SORT`.
+- Sử dụng mô hình `MobileNetV3-Large` kết hợp thuật toán truy vết `DeepSORT`.
 - Kéo thanh trượt chỉnh ngưỡng tương đồng Cosine `θ` thời gian thực.
 
 ### Chạy bằng dòng lệnh (CLI) và xuất video demo:
@@ -75,8 +75,8 @@ Hệ thống được thiết kế linh hoạt để **có dữ liệu bạn nà
 
 - `src/config.py`: Cấu hình trung tâm (danh sách 5 thành viên, màu sắc, đường dẫn, siêu tham số).
 - `src/detector.py`: Mô-đun phát hiện người `YOLOv8` và chuẩn hóa vùng ảnh `256 × 128`.
-- `src/reid_identifier.py`: Mạng `ReIDBackboneNet` (`MobileNetV3-Large` / `ResNet-50` + 3-Stripe Pooling + BNNeck), quản lý Gallery và định danh `Cosine Similarity`.
-- `src/tracker.py`: Thuật toán `DeepSORT` (8D Kalman Filter + Matching Cascade + Hungarian + `Temporal Majority Voting`) kèm chế độ `SORT` để chạy đối chứng.
+- `src/reid_identifier.py`: Mạng `ReIDBackboneNet` (`MobileNetV3-Large` + 3-Stripe Pooling + BNNeck), quản lý Gallery và định danh `Cosine Similarity`.
+- `src/tracker.py`: Thuật toán `DeepSORT` (8D Kalman Filter + Matching Cascade + Hungarian + `Temporal Majority Voting`).
 - `src/pipeline.py`: Bộ điều phối kết nối toàn tuyến, tối ưu tốc độ FPS trên CPU, kết xuất nhãn tiếng Việt và ghi nhật ký `outputs/attendance_log.csv`.
 - `src/app_ui.py`: Giao diện người dùng `PyQt6` đa luồng (`QThread`).
 - `scripts/prepare_dataset.py`, `scripts/train_reid.py`, `scripts/evaluate_metrics.py`: Bộ công cụ chuẩn bị dữ liệu, huấn luyện và xuất biểu đồ báo cáo.

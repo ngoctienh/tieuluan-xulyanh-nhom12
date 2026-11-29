@@ -630,13 +630,11 @@ class MainMonitorWindow(QMainWindow):
         cfg_layout.addWidget(QLabel("Mạng Re-ID:"), 0, 0)
         self.cmb_backbone = QComboBox()
         self.cmb_backbone.addItem("MobileNetV3-Large (Tối ưu CPU)", "mobilenet_v3_large")
-        self.cmb_backbone.addItem("ResNet-50 (Đặc trưng sâu)", "resnet50")
         cfg_layout.addWidget(self.cmb_backbone, 0, 1)
 
         cfg_layout.addWidget(QLabel("Thuật toán:"), 1, 0)
         self.cmb_tracker = QComboBox()
         self.cmb_tracker.addItem("DeepSORT (Kalman + Ngoại hình)", "deepsort")
-        self.cmb_tracker.addItem("SORT cơ sở (Đối chứng)", "sort")
         cfg_layout.addWidget(self.cmb_tracker, 1, 1)
 
         self.lbl_theta = QLabel(f"Ngưỡng Cosine ({self.pipeline.theta:.2f}):")
@@ -772,8 +770,6 @@ class MainMonitorWindow(QMainWindow):
         self.chk_record.toggled.connect(self._on_toggle_record)
         self.sld_theta.valueChanged.connect(self._on_theta_changed)
         self.sld_conf.valueChanged.connect(self._on_conf_changed)
-        self.cmb_tracker.currentIndexChanged.connect(self._on_tracker_changed)
-        self.cmb_backbone.currentIndexChanged.connect(self._on_backbone_changed)
 
         self.btn_reset_target.clicked.connect(self._on_reset_target_mode)
         self._target_completer.activated[str].connect(self._on_search_target_selected)
@@ -994,22 +990,6 @@ class MainMonitorWindow(QMainWindow):
         self.pipeline.conf_thres = conf
         self.lbl_conf.setText(f"Ngưỡng YOLO ({conf:.2f}):")
 
-    def _on_tracker_changed(self) -> None:
-        mode = self.cmb_tracker.currentData()
-        self.pipeline.tracker.mode = mode
-        self.pipeline.tracker.reset()
-
-    def _on_backbone_changed(self) -> None:
-        was_running = self.worker.isRunning()
-        src = self.worker.source
-        if was_running:
-            self.worker.stop_stream()
-        backbone = self.cmb_backbone.currentData()
-        self.pipeline.switch_backbone(backbone)
-        self._refresh_attendance_table()
-        if was_running:
-            self._start_source(src)
-
     def _on_quick_capture(self) -> None:
         if not self.worker.isRunning():
             QMessageBox.information(
@@ -1129,12 +1109,10 @@ class MainMonitorWindow(QMainWindow):
     ) -> None:
         self.video_canvas.set_frame(vis_bgr)
 
-        mode_str = "DeepSORT" if self.pipeline.tracker.mode == "deepsort" else "SORT"
-        short_b = "ResNet-50" if self.pipeline.identifier.backbone_name == "resnet50" else "MobileNetV3"
         rec_tag = "   |   [ĐANG LƯU VIDEO]" if is_recording else ""
 
         self.lbl_metrics.setText(
-            f"FPS: {fps:4.1f}   |   Truy vết: {mode_str}   |   Mô hình: {short_b}   |   Đối tượng: {active_count}{rec_tag}"
+            f"FPS: {fps:4.1f}   |   Truy vết: DeepSORT   |   Mô hình: MobileNetV3   |   Đối tượng: {active_count}{rec_tag}"
         )
 
         # Cập nhật thông báo trạng thái theo ngữ cảnh tìm kiếm

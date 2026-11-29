@@ -41,20 +41,6 @@ def parse_args() -> argparse.Namespace:
         help="Nguồn đầu vào cho chế độ --cli: '0' cho Webcam hoặc đường dẫn file .mp4.",
     )
     parser.add_argument(
-        "--backbone",
-        type=str,
-        default=DEFAULT_REID_BACKBONE,
-        choices=["mobilenet_v3_large", "resnet50"],
-        help="Mạng trích xuất đặc trưng hình dáng Re-ID.",
-    )
-    parser.add_argument(
-        "--tracker",
-        type=str,
-        default="deepsort",
-        choices=["deepsort", "sort"],
-        help="Thuật toán truy vết đa đối tượng.",
-    )
-    parser.add_argument(
         "--conf",
         type=float,
         default=DEFAULT_YOLO_CONF,
@@ -130,13 +116,12 @@ def main() -> int:
     ensure_directories()
     args = parse_args()
 
-    print("[Khởi tạo] Đang nạp mô hình YOLOv8 + Mạng Re-ID + Bộ truy vết DeepSORT...")
+    print("[Khởi tạo] Đang nạp mô hình YOLOv8 + Mạng Re-ID MobileNetV3-Large + Bộ truy vết DeepSORT...")
     pipeline = TrackingPipeline(
         yolo_weights=DEFAULT_YOLO_WEIGHTS,
-        reid_backbone=args.backbone,
+        reid_backbone=DEFAULT_REID_BACKBONE,
         conf_thres=args.conf,
         theta=args.theta,
-        tracker_mode=args.tracker,
     )
 
     if args.cli:

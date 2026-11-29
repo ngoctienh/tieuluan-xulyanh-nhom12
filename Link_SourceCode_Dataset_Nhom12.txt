@@ -1,0 +1,31 @@
+====================================================================
+BÁO CÁO TIỂU LUẬN CUỐI KỲ - HỌC PHẦN XỬ LÝ ẢNH VÀ THỊ GIÁC MÁY TÍNH
+Mã lớp học phần : 010100086902
+Giảng viên      : ThS. Hồ Văn Quí
+Nhóm thực hiện  : Nhóm 12
+Tên đề tài      : Nhận diện, tìm kiếm và truy vết đối tượng thông qua
+                  đặc điểm hình dáng (YOLOv8n + MobileNetV3-Large + DeepSORT)
+====================================================================
+
+1. DANH SÁCH THÀNH VIÊN NHÓM 12:
+   - Huỳnh Nguyên Khánh   (MSSV: 2431540025)
+   - Vũ Hoàng Anh Đức     (MSSV: 2431540037)
+   - Đinh Hoàng Hữu Phát  (MSSV: 2431540034)
+   - Hồ Ngọc Tiến         (MSSV: 2431540053)
+   - Đinh Lê Lâm Nghi     (MSSV: 2431540267)
+
+2. ĐƯỜNG DẪN SOURCE CODE ĐỀ TÀI (GitHub):
+   -> Link Source Code: https://github.com/ngoctienh/tieuluan-xulyanh-nhom12
+
+3. ĐƯỜNG DẪN BỘ DỮ LIỆU / DATASET & ĐẶC TRƯNG GALLERY (GitHub):
+   -> Link Dataset (data/dataset & data/gallery_features): https://github.com/ngoctienh/tieuluan-xulyanh-nhom12/tree/main/data
+
+4. HƯỚNG DẪN CHẠY NHANH CHƯƠNG TRÌNH:
+   - Bước 1: Cài đặt thư viện
+       pip install -r requirements.txt
+   - Bước 2: Khởi chạy giao diện Desktop PyQt6
+       python main.py
+   - Bước 3 (Tùy chọn): Chạy huấn luyện Re-ID hoặc đánh giá thực nghiệm
+       python scripts/train_reid.py --backbone mobilenet_v3_large --epochs 20
+       python scripts/evaluate_metrics.py
+====================================================================

@@ -85,7 +85,6 @@ def draw_tracks_on_frame(
     badge_renderer: VietnameseBadgeRenderer,
     fps: float = 0.0,
     draw_trajectory: bool = True,
-    tracker_mode: str = "deepsort",
     show_hud: bool = True,
 ) -> np.ndarray:
     """Vẽ khung Bounding Box, nhãn tên tiếng Việt, đường quỹ đạo và thông số FPS lên khung hình."""
@@ -148,7 +147,7 @@ def draw_tracks_on_frame(
 
     # 4. Thanh HUD trạng thái góc trên bên trái (dùng cho chế độ CLI / xuất video độc lập)
     if show_hud:
-        hud_text = f"FPS: {fps:4.1f} | Mode: {tracker_mode.upper()} | Active: {len(active_tracks)}"
+        hud_text = f"FPS: {fps:4.1f} | Tracker: DeepSORT | Re-ID: MobileNetV3 | Active: {len(active_tracks)}"
         hud_badge = badge_renderer.get_badge_bgr(hud_text, (45, 35, 25))
         hh, hw = hud_badge.shape[:2]
         if hh < h_frame - 12 and hw < w_frame - 12:
@@ -158,7 +157,7 @@ def draw_tracks_on_frame(
 
 
 class TrackingPipeline:
-    """Lớp kết nối đầu-cuối: YOLOv8 Detector -> Re-ID Identifier -> DeepSORT Tracker."""
+    """Lớp kết nối đầu-cuối: YOLOv8 Detector -> MobileNetV3 Re-ID Identifier -> DeepSORT Tracker."""
 
     def __init__(
         self,
@@ -166,13 +165,12 @@ class TrackingPipeline:
         reid_backbone: str = DEFAULT_REID_BACKBONE,
         conf_thres: float = DEFAULT_YOLO_CONF,
         theta: float = DEFAULT_REID_THETA,
-        tracker_mode: str = "deepsort",
         reid_interval: int = 2,
     ) -> None:
         ensure_directories()
         self.detector = PersonDetector(weights_path=yolo_weights)
-        self.identifier = ReIDIdentifier(backbone_name=reid_backbone)
-        self.tracker = DeepSORTTracker(mode=tracker_mode)
+        self.identifier = ReIDIdentifier(backbone_name=DEFAULT_REID_BACKBONE)
+        self.tracker = DeepSORTTracker()
         self.badge_renderer = VietnameseBadgeRenderer(font_size=15)
 
         self.conf_thres = conf_thres
@@ -225,11 +223,6 @@ class TrackingPipeline:
         self._sync_status_keys()
         self.stranger_count = 0
         self.last_raw_detections = []
-
-    def switch_backbone(self, backbone_name: str) -> None:
-        if backbone_name.lower() != self.identifier.backbone_name.lower():
-            self.identifier = ReIDIdentifier(backbone_name=backbone_name)
-            self.tracker.reset()
 
     def process_frame(self, frame_bgr: np.ndarray) -> tuple[np.ndarray, list[dict], float]:
         """
@@ -350,7 +343,6 @@ class TrackingPipeline:
             badge_renderer=self.badge_renderer,
             fps=self._fps_ema,
             draw_trajectory=self.draw_trajectory,
-            tracker_mode=self.tracker.mode,
             show_hud=self.show_hud,
         )
         return vis_frame, active_tracks, self._fps_ema

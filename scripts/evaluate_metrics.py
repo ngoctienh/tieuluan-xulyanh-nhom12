@@ -2,14 +2,14 @@
 [NHIỆM VỤ 5] Script Đánh giá Thực nghiệm Định lượng & Xuất Biểu đồ Báo cáo (scripts/evaluate_metrics.py).
 
 Hoàn toàn dựa trên dữ liệu thực tế của nhóm (KHÔNG sinh dữ liệu giả lập):
-1. Đo tốc độ xử lý thực tế (FPS & Độ trễ ms/frame) giữa MobileNetV3-Large và ResNet-50 ngay trên máy hiện tại
+1. Đo tốc độ xử lý thực tế (FPS & Độ trễ ms/frame) của hệ thống YOLOv8n + MobileNetV3-Large + DeepSORT
    -> Xuất docs/figures/fps_hardware_benchmark.png.
 2. Đánh giá trên tập ảnh kiểm thử thật trong data/dataset/test/<MemberID|Unknown>/:
    - Ma trận nhầm lẫn (Confusion Matrix) -> docs/figures/confusion_matrix_6x6.png.
    - Khảo sát ngưỡng Cosine θ (FAR vs FRR) -> docs/figures/threshold_far_frr_curve.png.
-3. Thực nghiệm đối chứng (Ablation Study) SORT vs DeepSORT trực tiếp trên video thực tế
+3. Đánh giá độ ổn định truy vết DeepSORT trực tiếp trên video thực tế
    (tự tìm trong data/raw_videos/ hoặc truyền qua cờ --video)
-   -> Xuất docs/figures/ablation_sort_vs_deepsort.png.
+   -> Xuất docs/figures/deepsort_tracking_metrics.png.
 4. Lưu bảng tổng hợp kết quả thực tế ra outputs/evaluation_summary.json.
 
 Chạy lệnh:
@@ -83,8 +83,8 @@ def _find_sample_videos(explicit_video: str | None) -> list[Path]:
 
 
 def benchmark_real_hardware_fps() -> dict[str, dict[str, float]]:
-    """Đo tốc độ suy luận thực tế (FPS & độ trễ ms/frame) trực tiếp trên phần cứng máy tính hiện tại."""
-    print("[1/3] Đang đo hiệu năng phần cứng thực tế (YOLOv8n + Re-ID Backbone)...")
+    """Đo tốc độ suy luận thực tế (FPS & độ trễ ms/frame) của YOLOv8n + MobileNetV3-Large + DeepSORT."""
+    print("[1/3] Đang đo hiệu năng phần cứng thực tế (YOLOv8n + MobileNetV3-Large + DeepSORT)...")
     test_frame = np.zeros((720, 1280, 3), dtype=np.uint8)
     test_crops = [np.zeros((CROP_HEIGHT, CROP_WIDTH, 3), dtype=np.uint8) for _ in range(3)]
 
@@ -97,30 +97,26 @@ def benchmark_real_hardware_fps() -> dict[str, dict[str, float]]:
         _ = detector.detect_persons(test_frame)
     yolo_ms = ((time.perf_counter() - t0) / n_runs) * 1000.0
 
-    results: dict[str, dict[str, float]] = {}
-    configs = [
-        ("mobilenet_v3_large", "YOLOv8n + MobileNetV3 + DeepSORT"),
-        ("resnet50", "YOLOv8n + ResNet-50 + DeepSORT"),
-    ]
-    for b_name, label in configs:
-        reid = ReIDIdentifier(backbone_name=b_name)
-        _ = reid.extract_embeddings(test_crops)  # Warm-up
+    reid = ReIDIdentifier(backbone_name="mobilenet_v3_large")
+    _ = reid.extract_embeddings(test_crops)  # Warm-up
 
-        t1 = time.perf_counter()
-        for _ in range(n_runs):
-            _ = reid.extract_embeddings(test_crops)
-        reid_3persons_ms = ((time.perf_counter() - t1) / n_runs) * 1000.0
+    t1 = time.perf_counter()
+    for _ in range(n_runs):
+        _ = reid.extract_embeddings(test_crops)
+    reid_3persons_ms = ((time.perf_counter() - t1) / n_runs) * 1000.0
 
-        # Chu kỳ REID_INTERVAL = 2 trong TrackingPipeline giảm một nửa chi phí CNN trung bình mỗi frame
-        effective_total_ms = yolo_ms + 0.5 * reid_3persons_ms + 1.2
-        fps = 1000.0 / effective_total_ms
-        results[label] = {
+    label = "YOLOv8n + MobileNetV3-Large + DeepSORT"
+    effective_total_ms = yolo_ms + 0.5 * reid_3persons_ms + 1.2
+    fps = 1000.0 / effective_total_ms
+    results: dict[str, dict[str, float]] = {
+        label: {
             "yolo_ms": round(yolo_ms, 2),
             "reid_ms": round(reid_3persons_ms, 2),
             "effective_frame_ms": round(effective_total_ms, 2),
             "fps": round(fps, 1),
         }
-        print(f"   • {label}: {fps:.1f} FPS ({effective_total_ms:.1f} ms/frame)")
+    }
+    print(f"   • {label}: {fps:.1f} FPS ({effective_total_ms:.1f} ms/frame)")
 
     plot_fps_chart(results)
     return results
@@ -131,11 +127,11 @@ def plot_fps_chart(fps_results: dict[str, dict[str, float]]) -> None:
     fps_vals = [fps_results[k]["fps"] for k in labels]
     ms_vals = [fps_results[k]["effective_frame_ms"] for k in labels]
 
-    fig, ax = plt.subplots(figsize=(8.4, 4.3), dpi=300)
-    bars = ax.barh(labels, fps_vals, color=["#0D9488", "#6366F1"], height=0.45)
+    fig, ax = plt.subplots(figsize=(8.4, 3.8), dpi=300)
+    bars = ax.barh(labels, fps_vals, color=["#0D9488"], height=0.45)
     ax.axvline(24.0, color="#F59E0B", linestyle="--", linewidth=1.6, label="Ngưỡng mượt thời gian thực (24 FPS)")
     ax.set_xlabel("Tốc độ khung hình trên giây (FPS)", fontweight="bold")
-    ax.set_title("Hiệu Năng Xử Lý Thời Gian Thực Trên Phần Cứng Thực Tế", fontweight="bold")
+    ax.set_title("Hiệu Năng Xử Lý Thời Gian Thực (MobileNetV3-Large + DeepSORT)", fontweight="bold")
     ax.set_xlim(0, max(fps_vals) * 1.45)
     ax.grid(axis="x", linestyle="--", alpha=0.4)
     ax.legend(loc="center left")
@@ -270,19 +266,19 @@ def evaluate_real_reid_dataset() -> dict | None:
     }
 
 
-def evaluate_real_video_ablation(explicit_video: str | None = None, max_frames: int = 450) -> dict[str, dict] | None:
+def evaluate_real_video_tracking(explicit_video: str | None = None, max_frames: int = 450) -> dict[str, dict] | None:
     """
-    Chạy đối chứng trực tiếp SORT vs DeepSORT trên cùng luồng khung hình Video thực tế của nhóm:
-    - Thống kê tổng số mã Track sinh ra (ít phân mảnh hơn là tốt hơn)
+    Đánh giá hiệu năng truy vết của thuật toán DeepSORT trên luồng khung hình Video thực tế của nhóm:
+    - Thống kê tổng số mã Track sinh ra
     - Số lần bị đứt/đảo mã Track ID trên cùng một thành viên (ID Switches)
     - Tuổi thọ trung bình của mỗi Track (số frame duy trì liên tục)
     """
-    print("[3/3] Đang kiểm tra video thực tế để chạy đối chứng SORT vs DeepSORT...")
+    print("[3/3] Đang kiểm tra video thực tế để đánh giá thuật toán DeepSORT...")
     videos = _find_sample_videos(explicit_video)
     if not videos:
         print(
             "   -> [Bỏ qua] Chưa có tệp video nào trong 'data/raw_videos/' (hoặc truyền qua '--video <duong_dan.mp4>').\n"
-            "      Khi có video quay nhóm, chạy lại lệnh này để xuất biểu đồ đối chứng SORT vs DeepSORT thực tế."
+            "      Khi có video quay nhóm, chạy lại lệnh này để đánh giá truy vết DeepSORT thực tế."
         )
         return None
 
@@ -298,7 +294,6 @@ def evaluate_real_video_ablation(explicit_video: str | None = None, max_frames: 
     if any(len(_read_images_in_folder(GALLERY_IMG_DIR / m)) > 0 for m in MEMBER_IDS):
         identifier.rebuild_gallery_from_folder(GALLERY_IMG_DIR)
 
-    # Thu thập phát hiện thực tế từ video một lần để đưa công bằng vào cả SORT và DeepSORT
     cached_frame_dets: list[list[dict]] = []
     f_count = 0
     while f_count < max_frames:
@@ -324,74 +319,62 @@ def evaluate_real_video_ablation(explicit_video: str | None = None, max_frames: 
         print("   -> [Bỏ qua] Không phát hiện được đối tượng người nào trong video đã chọn.")
         return None
 
-    ablation_results: dict[str, dict] = {}
-    for mode in ["sort", "deepsort"]:
-        tracker = DeepSORTTracker(mode=mode)
-        seen_track_ids: set[int] = set()
-        track_lifespans: dict[int, int] = defaultdict(int)
-        last_tid_for_member: dict[str, int] = {}
-        member_id_switches = 0
+    tracker = DeepSORTTracker()
+    seen_track_ids: set[int] = set()
+    track_lifespans: dict[int, int] = defaultdict(int)
+    last_tid_for_member: dict[str, int] = {}
+    member_id_switches = 0
 
-        for dets in cached_frame_dets:
-            # Truyền bản sao nông để hai bộ tracker độc lập tuyệt đối
-            frame_input = [dict(d) for d in dets]
-            tracks_out = tracker.update(frame_input, theta=DEFAULT_REID_THETA)
-            for trk in tracks_out:
-                tid = trk["track_id"]
-                m_id = trk["member_id"]
-                seen_track_ids.add(tid)
-                track_lifespans[tid] += 1
-                if m_id != UNKNOWN_ID:
-                    if m_id in last_tid_for_member and last_tid_for_member[m_id] != tid:
-                        member_id_switches += 1
-                    last_tid_for_member[m_id] = tid
+    for dets in cached_frame_dets:
+        frame_input = [dict(d) for d in dets]
+        tracks_out = tracker.update(frame_input, theta=DEFAULT_REID_THETA)
+        for trk in tracks_out:
+            tid = trk["track_id"]
+            m_id = trk["member_id"]
+            seen_track_ids.add(tid)
+            track_lifespans[tid] += 1
+            if m_id != UNKNOWN_ID:
+                if m_id in last_tid_for_member and last_tid_for_member[m_id] != tid:
+                    member_id_switches += 1
+                last_tid_for_member[m_id] = tid
 
-        avg_lifespan = float(np.mean(list(track_lifespans.values()))) if track_lifespans else 0.0
-        ablation_results[mode.upper()] = {
+    avg_lifespan = float(np.mean(list(track_lifespans.values()))) if track_lifespans else 0.0
+    tracking_results: dict[str, dict] = {
+        "DEEPSORT": {
             "video_file": target_video.name,
             "frames_evaluated": f_count,
             "total_unique_tracks": len(seen_track_ids),
             "avg_track_lifespan_frames": round(avg_lifespan, 1),
             "member_id_switches": int(member_id_switches),
         }
-        print(
-            f"   • {mode.upper():8s} -> Số mã Track sinh ra: {len(seen_track_ids)} | "
-            f"Độ bền TB: {avg_lifespan:.1f} frames | Đảo ID thành viên: {member_id_switches}"
-        )
+    }
+    print(
+        f"   • DEEPSORT -> Số mã Track sinh ra: {len(seen_track_ids)} | "
+        f"Độ bền TB: {avg_lifespan:.1f} frames | Đảo ID thành viên: {member_id_switches}"
+    )
 
-    # Vẽ Biểu đồ đối chứng thực tế
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.2, 4.5), dpi=300)
-
-    modes_lbl = ["SORT\n(Thuần vị trí)", "DeepSORT\n(Kalman + Re-ID)"]
-    lifespans = [
-        ablation_results["SORT"]["avg_track_lifespan_frames"],
-        ablation_results["DEEPSORT"]["avg_track_lifespan_frames"],
-    ]
-    bars1 = ax1.bar(modes_lbl, lifespans, color=["#94A3B8", "#2563EB"], width=0.48)
-    ax1.set_ylabel("Số khung hình duy trì liên tục trung bình (cao hơn là tốt hơn)", fontweight="bold")
-    ax1.set_title("Độ Bền Duy Trì Quỹ Đạo Thực Tế", fontweight="bold")
-    ax1.set_ylim(0, max(10.0, max(lifespans) * 1.25))
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(9.2, 4.2), dpi=300)
+    bars1 = ax1.bar(["DeepSORT\n(Kalman 8D + MobileNetV3)"], [avg_lifespan], color=["#2563EB"], width=0.42)
+    ax1.set_ylabel("Số khung hình duy trì liên tục TB (frames)", fontweight="bold")
+    ax1.set_title("Độ Bền Duy Trì Quỹ Đạo DeepSORT", fontweight="bold")
+    ax1.set_ylim(0, max(10.0, avg_lifespan * 1.25))
     ax1.grid(axis="y", linestyle="--", alpha=0.4)
     ax1.bar_label(bars1, fmt="%.1f", padding=4, fontweight="bold")
 
-    switches = [
-        ablation_results["SORT"]["member_id_switches"],
-        ablation_results["DEEPSORT"]["member_id_switches"],
-    ]
-    bars2 = ax2.bar(modes_lbl, switches, color=["#EF4444", "#10B981"], width=0.48)
-    ax2.set_ylabel("Số lần đảo mã ID trên cùng thành viên (thấp hơn là tốt hơn)", fontweight="bold")
-    ax2.set_title("Số Lần Đảo Mã ID Thực Tế", fontweight="bold")
-    ax2.set_ylim(0, max(2, max(switches)) * 1.25)
+    bars2 = ax2.bar(["DeepSORT\n(Kalman 8D + MobileNetV3)"], [member_id_switches], color=["#10B981"], width=0.42)
+    ax2.set_ylabel("Số lần đảo mã ID trên cùng thành viên", fontweight="bold")
+    ax2.set_title("Độ Ổn Định Danh Tính (ID Switches)", fontweight="bold")
+    ax2.set_ylim(0, max(2, member_id_switches) * 1.25)
     ax2.yaxis.set_major_locator(plt.MaxNLocator(integer=True))
     ax2.grid(axis="y", linestyle="--", alpha=0.4)
     ax2.bar_label(bars2, padding=4, fontweight="bold")
 
-    fig.suptitle(f"Thực Nghiệm Đối Chứng Trên Video Thực Tế ({target_video.name}, {f_count} frames)", fontweight="bold")
+    fig.suptitle(f"Hiệu Năng Truy Vết DeepSORT Thực Tế ({target_video.name}, {f_count} frames)", fontweight="bold")
     fig.tight_layout()
-    fig.savefig(DOCS_FIGURES_DIR / "ablation_sort_vs_deepsort.png", dpi=300)
+    fig.savefig(DOCS_FIGURES_DIR / "deepsort_tracking_metrics.png", dpi=300)
     plt.close(fig)
 
-    return ablation_results
+    return tracking_results
 
 
 def parse_args() -> argparse.Namespace:
@@ -400,13 +383,13 @@ def parse_args() -> argparse.Namespace:
         "--video",
         type=str,
         default=None,
-        help="Đường dẫn tệp video thực tế dùng để chạy đối chứng SORT vs DeepSORT",
+        help="Đường dẫn tệp video thực tế dùng để đánh giá DeepSORT",
     )
     parser.add_argument(
         "--max-frames",
         type=int,
         default=450,
-        help="Số khung hình tối đa trích xuất khi đánh giá video đối chứng (mặc định: 450)",
+        help="Số khung hình tối đa trích xuất khi đánh giá video (mặc định: 450)",
     )
     return parser.parse_args()
 
@@ -417,12 +400,12 @@ def main() -> int:
 
     fps_res = benchmark_real_hardware_fps()
     reid_res = evaluate_real_reid_dataset()
-    ablation_res = evaluate_real_video_ablation(explicit_video=args.video, max_frames=args.max_frames)
+    tracking_res = evaluate_real_video_tracking(explicit_video=args.video, max_frames=args.max_frames)
 
     summary = {
         "hardware_benchmark": fps_res,
         "reid_evaluation": reid_res,
-        "tracking_ablation": ablation_res,
+        "deepsort_tracking": tracking_res,
     }
     out_json = OUTPUTS_DIR / "evaluation_summary.json"
     with open(out_json, "w", encoding="utf-8") as f:
